@@ -1010,7 +1010,7 @@ static void standby_fb_present(const char *headline, const char *subline)
 	gameos_overlay_set_standby_fb(&g_standby_fb);
 }
 
-static void standby_fb_release(SceUID next_owner)
+static void standby_fb_release(void)
 {
 	int head = gameos_overlay_get_primary_head();
 
@@ -1020,7 +1020,7 @@ static void standby_fb_release(SceUID next_owner)
 		if (h != head && !g_is_tool)
 			continue;
 		gameosDisplaySetOwner(h, 1, INVALID_UID);
-		gameosDisplaySetOwner(h, 0, next_owner);
+		gameosDisplaySetOwner(h, 0, INVALID_UID);
 	}
 
 	if (g_standby_fb_uid >= 0) {
@@ -1102,7 +1102,7 @@ static SceUID launch_target_app(
 		if (wait_for_host0_file(target_path) < 0)
 			return INVALID_UID;
 		gameos_overlay_on_suspend();
-		standby_fb_release(INVALID_UID);
+		standby_fb_release();
 	}
 
 	SceIoStat st;
@@ -1178,35 +1178,45 @@ static void run_devkit_host0_loop(void)
 	uint32_t launch_seq = 0;
 
 	while (!g_exit_requested) {
-		gameos_overlay_set_app_pid(INVALID_UID);
-		standby_fb_present(
-			"Ready for host0: / Target Manager launch",
-			"Launch an app from Visual Studio, ProDG, or psp2run");
+		SceUID ext_pid = find_active_user_process();
 
-		uint32_t last_resumes = g_resume_count;
-		SceUID   ext_pid      = INVALID_UID;
+		if (ext_pid <= 0) {
+			gameos_overlay_set_app_pid(INVALID_UID);
+			standby_fb_present(
+				"Ready for host0: / Target Manager launch",
+				"Launch an app from Visual Studio, ProDG, or psp2run");
 
-		while (!g_exit_requested) {
-			if (g_resume_count != last_resumes) {
-				last_resumes = g_resume_count;
-				standby_fb_present(
-					"Ready for host0: / Target Manager launch",
-					"Launch an app from Visual Studio, ProDG, or psp2run");
+			uint32_t last_resumes = g_resume_count;
+
+			while (!g_exit_requested) {
+				if (g_resume_count != last_resumes) {
+					last_resumes = g_resume_count;
+					standby_fb_present(
+						"Ready for host0: / Target Manager launch",
+						"Launch an app from Visual Studio, ProDG, or psp2run");
+				}
+
+				ext_pid = find_active_user_process();
+				if (ext_pid > 0)
+					break;
+
+				ksceKernelDelayThreadCB(POLL_STEP_US);
 			}
 
-			ext_pid = find_active_user_process();
-			if (ext_pid > 0)
+			if (g_exit_requested)
 				break;
 
-			ksceKernelDelayThreadCB(POLL_STEP_US);
+			/*
+			 * Release standby FB to INVALID_UID (-1), never to ext_pid:
+			 * ksceDisplaySetOwner(h, 0, pid) dereferences pid's Display PLS
+			 * without a NULL check (display.skprx + 0x2984) if pid has not
+			 * finished onProcessCreate yet. Releasing to -1 blanks the
+			 * hardware layers cleanly and lets SceDisplay auto-claim owner
+			 * when the app calls sceDisplaySetFrameBuf().
+			 */
+			gameos_overlay_on_suspend();
+			standby_fb_release();
 		}
-
-		if (g_exit_requested)
-			break;
-
-		/* Release standby FB cleanly and hand display/OSD to the launched app */
-		gameos_overlay_on_suspend();
-		standby_fb_release(ext_pid);
 
 		launch_seq++;
 		char titleid[32];
@@ -1237,7 +1247,7 @@ static void run_devkit_host0_loop(void)
 	gameos_overlay_show_exiting(INVALID_UID);
 	log_flush();
 	ksceKernelDelayThread(BANNER_RESET_DELAY_US);
-	standby_fb_release(INVALID_UID);
+	standby_fb_release();
 	gameos_overlay_stop();
 }
 
@@ -1326,7 +1336,7 @@ static int gameos_main_thread(SceSize args, void *argp)
 
 	SceUID pid = launch_target_app(target_path, storage_ret);
 	if (pid < 0) {
-		standby_fb_release(INVALID_UID);
+		standby_fb_release();
 		if (g_is_tool && is_host0_file_target(target_path) && !g_exit_requested) {
 			log_printf("[host0] direct launch failed; falling back to DevKit Ready mode\n");
 			log_flush();
