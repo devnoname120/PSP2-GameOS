@@ -144,7 +144,7 @@ FW_CONFIGS = {
             "delta": 0x0,
         },
         "modulemgr": {"path": 0x8100d4e4, "flags": 0x8100d0a4},
-        "threadmgr": {"attr_cbz": 0x810063d6},
+        "threadmgr": {"attr_skip": 0x81006294, "attr_ok": 0x810062a8},
         "appmgr": {
             "sr1": (0x810012d8, "26f0f6ec"),
             "sr2": (0x810013ce, "26f07cec"),
@@ -203,7 +203,7 @@ FW_CONFIGS = {
             "delta": 0xe4,
         },
         "modulemgr": {"path": 0x8100d434, "flags": 0x8100ced4},
-        "threadmgr": {"attr_cbz": 0x8100636e},
+        "threadmgr": {"attr_skip": 0x8100622c, "attr_ok": 0x81006240},
         "appmgr": {
             "sr1": (0x810012d8, "26f000ed"),
             "sr2": (0x810013ce, "26f086ec"),
@@ -1503,9 +1503,10 @@ def build_threadmgr():
         # Allows games to target CPU3 (0x8 / 0x80000) natively without SCE_KERNEL_ERROR_ILLEGAL_CPU_AFFINITY_MASK.
         (0x81001162, bytes.fromhex("30f00700"),
          assemble_thumb("bics.w r0, r0, #0xf", 0x81001162)),
-        # createThread: allow SystemProgram thread attributes (e.g. THREAD_ATTR_UNLIMITED) for game processes
-        (c["attr_cbz"], bytes.fromhex("20b3"),
-         assemble_thumb("nop", c["attr_cbz"])),
+        # createThread: bypass per-privilege attr filter right after `ldr.w ip, [sp, #16]` so games keep
+        # THREAD_ATTR_VM (0x04000000) and also gain extended attrs (e.g. THREAD_ATTR_UNLIMITED) while preserving ip.
+        (c["attr_skip"], bytes.fromhex("0028"),
+         assemble_thumb("b.n target", c["attr_skip"], {"target": c["attr_ok"] | 1})),
     ]
     check_no_reloc_overlap("threadmgr.elf", relocs, seg0_va, patches)
     patch_bytes_checked(buf, seg0_off, seg0_va, patches, "threadmgr.elf")
