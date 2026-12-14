@@ -1747,6 +1747,7 @@ def build_appmgr():
             "appmgr_set_bgm_enabled":              0x810092c4 | 1,
             "appmgr_set_power_save_mode_internal": 0x81009a10 | 1,
             "appmgr_update_active_app_state":      0x8100e2fc | 1,
+            "appmgr_find_active_slot":             0x810030e8 | 1,
         },
     )
 
@@ -1769,6 +1770,9 @@ def build_appmgr():
         # sceAppMgrLaunchAppForDebugger: request.notifyBootComplete = (opt->flags >> 31)
         (0x8100cd1c,  bytes.fromhex("8df8d230"),
          assemble_thumb("bl target", 0x8100cd1c, {"target": (resume_cave_va + 0x04) | 1})),
+        # setActiveApp (shell-less LoadExec): allow in-place slot self-repromotion (active_slot == r7)
+        (0x8100e8d8,  bytes.fromhex("f4f706fc"),
+         assemble_thumb("bl target", 0x8100e8d8, {"target": (resume_cave_va + 0x08) | 1})),
         # sceAppMgrLiveAreaOperationByNameForLoadp (0x3B4F305B): return 0 immediately (no SceShell)
         (0x810096aa,  bytes.fromhex("06460d46"),
          assemble_thumb("movs r0, #0; pop {r3, r4, r5, r6, r7, pc}", 0x810096aa)),

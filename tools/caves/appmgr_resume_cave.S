@@ -17,6 +17,15 @@
  *          on `loadp.sema`) receive SceSysrootForDriver_421EFC96 notifications
  *          while GameOS supervisor launches (`opt->flags == 0`) do not overflow
  *          `loadp.sema`.
+ *
+ *   +0x08: cave_check_active_slot (called from setActiveApp @ 0x8100e8d8,
+ *          replacing `bl 0x810030e8`):
+ *          In shell-less mode (SceShell absent), sceAppMgrLoadExec reuses the
+ *          caller's app slot (r7) in-place with foreground state == 2, then
+ *          calls setActiveApp(r7) which calls findActiveSlot() (0x810030e8),
+ *          sees r7 itself, returns 0x80803001, and panics at 0x8100ef24
+ *          (LR = +0xef29). Returning 0 when active_slot == r7 lets
+ *          setActiveApp() promote the new LoadExec child PID cleanly.
  */
 
     .syntax unified
@@ -29,6 +38,7 @@
 _cave_start:
     b.w     cave_system_resume          /* +0x00 */
     b.w     cave_notify_boot_complete   /* +0x04 */
+    b.w     cave_check_active_slot      /* +0x08 */
 
     .thumb_func
 cave_system_resume:
@@ -80,3 +90,12 @@ cave_notify_boot_complete:
 .Lstore_notify:
     strb.w  r3, [sp, #0xd2]             /* request.notifyBootComplete */
     bx      lr
+
+    .thumb_func
+cave_check_active_slot:
+    push    {r4, lr}
+    bl      appmgr_find_active_slot     /* 0x810030e8(&g_app_slots[0]) */
+    cmp     r0, r7                      /* active foreground slot is r7 itself (LoadExec)? */
+    it      eq
+    moveq   r0, #0                      /* allow self-repromotion in shell-less mode */
+    pop     {r4, pc}
