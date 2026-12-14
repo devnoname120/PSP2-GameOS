@@ -153,7 +153,6 @@ FW_CONFIGS = {
             "tid": 0x8101828c, "tid_pass": 0x810182e0, "tid_fail": 0x81018302,
             "non_pfs": (0x8101f438, "00f02886"),
             "fios": 0x8101f7bc, "fios_dst": 0x8101f7a6,
-            "dbg_sema_orig": "1bf076eb",
             "resume_cave_va": 0x8104ee50,
             "lock_mutex": 0x81027e08, "unlock_mutex": 0x81027e38, "get_tid": 0x81027f18,
         },
@@ -213,7 +212,6 @@ FW_CONFIGS = {
             "tid": 0x81017f90, "tid_pass": 0x81017fe4, "tid_fail": 0x81018006,
             "non_pfs": None,
             "fios": 0x810230d2, "fios_dst": 0x810230bc,
-            "dbg_sema_orig": "1bf080eb",
             "resume_cave_va": 0x8104ee70,
             "lock_mutex": 0x81027e1c, "unlock_mutex": 0x81027e4c, "get_tid": 0x81027f2c,
         },
@@ -1769,9 +1767,6 @@ def build_appmgr():
         # sceAppMgrLaunchAppForDebugger: request.notifyBootComplete = (opt->flags >> 31)
         (0x8100cd1c,  bytes.fromhex("8df8d230"),
          assemble_thumb("bl target", 0x8100cd1c, {"target": (resume_cave_va + 0x04) | 1})),
-        # sceAppMgrLaunchAppForDebugger: skip waitSemaForDebuggerShellEventCount() (no SceShell to signal)
-        (0x8100c7b8,  bytes.fromhex(c["dbg_sema_orig"]),
-         assemble_thumb("movs r0, #0; nop", 0x8100c7b8)),
         # sceAppMgrLiveAreaOperationByNameForLoadp: return 0 immediately (avoids infinite wait on SceShell)
         (0x810096aa,  bytes.fromhex("06460d46"),
          assemble_thumb("movs r0, #0; pop {r3, r4, r5, r6, r7, pc}", 0x810096aa)),
