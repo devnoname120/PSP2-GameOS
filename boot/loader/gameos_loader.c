@@ -13,6 +13,7 @@
 #include <psp2kern/kernel/aimgr.h>
 #include <psp2kern/kernel/cpu.h>
 #include <psp2kern/kernel/modulemgr.h>
+#include <psp2kern/kernel/suspend.h>
 #include <psp2kern/kernel/sysclib.h>
 #include <psp2kern/kernel/sysmem.h>
 #include <psp2kern/kernel/sysroot.h>
@@ -27,6 +28,7 @@
 #include "../../build/savestate_bin.h"
 
 extern int ksceKernelGetModuleInfoByAddr(uintptr_t addr, SceKernelModuleInfo *info);
+extern int ksceKernelUnregisterSysEventHandler(SceUID uid);
 
 #define GAMEOS_LOADER_VERSION			0x00010600u
 
@@ -68,6 +70,9 @@ extern int ksceKernelGetModuleInfoByAddr(uintptr_t addr, SceKernelModuleInfo *in
 #define DCMP_POWER_TARGET_SUSPENDS		0x81u
 #define DCMP_POWER_TARGET_LINK_FIRST	0x8Eu
 #define DCMP_POWER_TARGET_LINK_SECOND	0x8Fu
+
+/* SceKernelSuspend sys-event id when SYSEVENT_SUSPEND_QUERY rejects a transition */
+#define SYSEVENT_SUSPEND_CANCEL			0x00000101
 
 /* staging buffer geometry and physical bounds */
 #define STAGE_ALLOC_SIZE				0x00200000u
@@ -183,10 +188,33 @@ static SceUID            g_hook_uid       = INVALID_UID;
 static tai_hook_ref_t    g_hook_ref;
 static SceUID            g_dfmgr_hook_uid = INVALID_UID;
 static tai_hook_ref_t    g_dfmgr_hook_ref;
+static SceUID            g_sysevent_uid   = INVALID_UID;
 
 static SceUID            g_stage_uid      = INVALID_UID;
 static volatile uint32_t g_armed          = 0;
 static volatile uint32_t g_monitor_pa     = 0;
+
+static uint32_t detect_real_fw_kernel(void);
+
+static int loader_sysevent_cb(int resume, int eventid, void *args, void *opt)
+{
+	(void)args;
+	(void)opt;
+
+	/*
+	 * kscePowerRequestSoftReset() returns asynchronously. If another driver
+	 * (e.g. SceDeci4pDfMgr with an active debugger halt) rejects the transition
+	 * at SYSEVENT_SUSPEND_QUERY, powerSwitchTransition() broadcasts
+	 * SYSEVENT_SUSPEND_CANCEL: disarm immediately so a later normal suspend
+	 * is never hijacked into GameOS or rewritten for Grover.
+	 */
+	if (resume == 0 && eventid == SYSEVENT_SUSPEND_CANCEL && g_armed) {
+		g_armed = 0;
+		__asm__ volatile("dsb sy" ::: "memory");
+	}
+
+	return 0;
+}
 
 static void hook_dfmgr_send_status_power(
 	uint32_t link_index,
@@ -210,6 +238,33 @@ static void hook_dfmgr_send_status_power(
 	}
 
 	TAI_CONTINUE(void, g_dfmgr_hook_ref, link_index, kind, state, arg);
+}
+
+static void ensure_dfmgr_hook(void)
+{
+	if (g_dfmgr_hook_uid >= 0 || !ksceSblAimgrIsTool())
+		return;
+
+	uint32_t host_mm = detect_real_fw_kernel() & FW_MAJOR_MINOR_MASK;
+	if (host_mm != (GAMEOS_FW_360 & FW_MAJOR_MINOR_MASK) &&
+	    host_mm != (GAMEOS_FW_365 & FW_MAJOR_MINOR_MASK))
+		return;
+
+	tai_module_info_t dfmgr_info;
+	memset(&dfmgr_info, 0, sizeof(dfmgr_info));
+	dfmgr_info.size = sizeof(dfmgr_info);
+
+	if (taiGetModuleInfoForKernel(KERNEL_PID, "SceDeci4pDfMgr", &dfmgr_info) < 0)
+		return;
+
+	g_dfmgr_hook_uid = taiHookFunctionOffsetForKernel(
+		KERNEL_PID,
+		&g_dfmgr_hook_ref,
+		dfmgr_info.modid,
+		0,
+		DFMGR_SEND_STATUS_POWER_OFF,
+		1,
+		hook_dfmgr_send_status_power);
 }
 
 static int hook_syscon_write_scratchpad(uint32_t offset, const void *data, uint32_t size)
@@ -769,6 +824,8 @@ int gameosLoaderBoot(const GameosBootRequest *user_req)
 
 	int prev_perm   = ksceKernelSetPermission(KERNEL_ACCESS_LEVEL);
 	SceUID prev_pid = ksceKernelSetProcessIdToTLS(KERNEL_PID);
+
+	ensure_dfmgr_hook();
 
 	uintptr_t monitor_pa = 0;
 	ret = stage_boot_payload(&req, &monitor_pa);
@@ -1747,25 +1804,12 @@ int module_start(SceSize argc, const void *args)
 		NID_SYSCON_WRITE_SCRATCHPAD,
 		hook_syscon_write_scratchpad);
 
-	if (ksceSblAimgrIsTool()) {
-		uint32_t host_mm = detect_real_fw_kernel() & FW_MAJOR_MINOR_MASK;
-		if (host_mm == (GAMEOS_FW_360 & FW_MAJOR_MINOR_MASK) ||
-		    host_mm == (GAMEOS_FW_365 & FW_MAJOR_MINOR_MASK)) {
-			tai_module_info_t dfmgr_info;
-			memset(&dfmgr_info, 0, sizeof(dfmgr_info));
-			dfmgr_info.size = sizeof(dfmgr_info);
-			if (taiGetModuleInfoForKernel(KERNEL_PID, "SceDeci4pDfMgr", &dfmgr_info) >= 0) {
-				g_dfmgr_hook_uid = taiHookFunctionOffsetForKernel(
-					KERNEL_PID,
-					&g_dfmgr_hook_ref,
-					dfmgr_info.modid,
-					0,
-					DFMGR_SEND_STATUS_POWER_OFF,
-					1,
-					hook_dfmgr_send_status_power);
-			}
-		}
-	}
+	g_sysevent_uid = ksceKernelRegisterSysEventHandler(
+		"GameosLoaderSysEvent",
+		loader_sysevent_cb,
+		NULL);
+
+	ensure_dfmgr_hook();
 
 	return SCE_KERNEL_START_SUCCESS;
 }
@@ -1776,6 +1820,11 @@ int module_stop(SceSize argc, const void *args)
 	(void)args;
 
 	release_stage_buf();
+
+	if (g_sysevent_uid >= 0) {
+		ksceKernelUnregisterSysEventHandler(g_sysevent_uid);
+		g_sysevent_uid = INVALID_UID;
+	}
 
 	if (g_dfmgr_hook_uid >= 0) {
 		taiHookReleaseForKernel(g_dfmgr_hook_uid, g_dfmgr_hook_ref);

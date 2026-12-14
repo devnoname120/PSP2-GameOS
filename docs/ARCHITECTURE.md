@@ -40,7 +40,7 @@ Stock 3.60 / 3.65 Enso
 | `+0x08200` | `0x00020` | `GameosTrampolineHeader` |
 | `+0x08400` | `0x00200` | Sanitized `SceKblParam` |
 | `+0x10000` | `<= 0x30000` | Patched `nsbl*.bin` (`0x28088` bytes) |
-| `+0x40000` | `<= 0xC0000` | `boot_bundle*.bin` (`nsbl_hooks.bin` + 9 packed fSELFs) |
+| `+0x40000` | `<= 0xC0000` | `boot_bundle*.bin` (`nsbl_hooks.bin` + 13 zlib-compressed fSELFs) |
 
 ### 2.2 L1 Translation Table & CP15 Resume Context
 
@@ -93,8 +93,8 @@ SKBL enters `boot/trampoline/trampoline.S` (`_start`) on all four Cortex-A9 core
 | --- | --- |
 | `0x51200000..0x5120001F` | 8-entry Thumb-2 `b.w` vector table (`hooks_vector_table`) |
 | `0x51200020..0x51203FFF` | `nsbl_hooks.bin` (`.text`, `.rodata`, `.data`, `.bss`, padded to 16 KiB) |
-| `0x51204000..0x512042BF` | `GameosOverlayTable` (`magic = 0x534F4D47`, `count`, 12 × `{char path[48], u32 offset, u32 size}`) |
-| `0x512042C0..` | 64-byte-aligned fSELF images (`SceSysmem`, `SceSblACMgr`, `SceSdif`, `SceSdstor`, `SceIofilemgr`, `SceSblAuthMgr`, `SceSysStateMgr`, `SceProcessmgr`, `SceKernelModulemgr`) |
+| `0x51204000..0x512043BF` | `GameosOverlayTable` (`magic = 0x534F4D47`, `count`, 16 × `{char path[48], u32 offset, u32 size}`) |
+| `0x512043C0..` | 64-byte-aligned zlib-compressed fSELF images (`SceSysmem`, `SceSblACMgr`, `SceSdif`, `SceSdstor`, `SceIofilemgr`, `SceSblAuthMgr`, `SceKernelModulemgr`, `SceLowio`, `SceKernelThreadMgr`, `SceHdmi`, `SceDisplay`, `SceSysStateMgr`, `SceProcessmgr`) |
 
 | Vector Offset | NSKBL Hook Site | Handler & Behavior |
 | --- | --- | --- |

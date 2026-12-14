@@ -1537,7 +1537,8 @@ def build_hdmi():
         os.path.join(CAVES_DIR, "hdmi_cave.S"),
         cave_va,
         defsyms={
-            "hdmi_i2c_write":        0x810056dc | 1,  # Thumb internal helper
+            "hdmi_i2c_read":         0x8100564c | 1,  # Thumb sceHdmiDeviceI2cRead
+            "hdmi_i2c_write":        0x810056dc | 1,  # Thumb sceHdmiDeviceI2cWrite
             "hdmi_ad80244_power_on": 0x8100590c | 1,  # Thumb HdmiDeviceAD80244PowerOn
             "hdmi_delay_thread":     0x81009c64,      # ARM import stub (sceKernelDelayThread)
         },
@@ -1768,9 +1769,12 @@ def build_appmgr():
         # sceAppMgrLaunchAppForDebugger: request.notifyBootComplete = (opt->flags >> 31)
         (0x8100cd1c,  bytes.fromhex("8df8d230"),
          assemble_thumb("bl target", 0x8100cd1c, {"target": (resume_cave_va + 0x04) | 1})),
-        # sceAppMgrLiveAreaOperationByNameForLoadp: return 0 immediately (avoids infinite wait on SceShell)
+        # sceAppMgrLiveAreaOperationByNameForLoadp (0x3B4F305B): return 0 immediately (no SceShell)
         (0x810096aa,  bytes.fromhex("06460d46"),
          assemble_thumb("movs r0, #0; pop {r3, r4, r5, r6, r7, pc}", 0x810096aa)),
+        # sceAppMgrLiveAreaOperationForLoadp (0xDD5BEEE3, separate inlined copy): return 0 immediately
+        (0x81009752,  bytes.fromhex("05460121"),
+         assemble_thumb("movs r0, #0; pop {r4, r5, r6, pc}", 0x81009752)),
     ]
     if c["non_pfs"] is not None:
         np_va, np_orig = c["non_pfs"]

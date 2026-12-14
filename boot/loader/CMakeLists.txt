@@ -26,6 +26,7 @@ target_link_libraries(gameos_loader
   SceIofilemgrForDriver_stub
   ScePowerForDriver_stub
   SceCpuForDriver_stub
+  SceKernelSuspendForDriver_stub
   SceThreadmgrForDriver_stub
 )
 
