@@ -1000,15 +1000,28 @@ static void standby_fb_present(const char *headline, const char *subline)
 		return;
 
 	standby_render_screen(&g_standby_fb, headline, subline);
-	gameosDisplaySetOwner(head, 1, SCE_KERNEL_PROCESS_ID);
-	gameosDisplaySetOwner(head, 0, SCE_KERNEL_PROCESS_ID);
-	gameosDisplaySetFrameBufInternal(head, 0, &g_standby_fb, SCE_DISPLAY_SETBUF_IMMEDIATE);
+	for (int h = 0; h < 2; h++) {
+		if (h != head && !g_is_tool)
+			continue;
+		gameosDisplaySetOwner(h, 1, SCE_KERNEL_PROCESS_ID);
+		gameosDisplaySetOwner(h, 0, SCE_KERNEL_PROCESS_ID);
+		gameosDisplaySetFrameBufInternal(h, 0, &g_standby_fb, SCE_DISPLAY_SETBUF_IMMEDIATE);
+	}
 	gameos_overlay_set_standby_fb(&g_standby_fb);
 }
 
-static void standby_fb_release(void)
+static void standby_fb_release(SceUID next_owner)
 {
+	int head = gameos_overlay_get_primary_head();
+
 	gameos_overlay_set_standby_fb(NULL);
+
+	for (int h = 0; h < 2; h++) {
+		if (h != head && !g_is_tool)
+			continue;
+		gameosDisplaySetOwner(h, 1, INVALID_UID);
+		gameosDisplaySetOwner(h, 0, next_owner);
+	}
 
 	if (g_standby_fb_uid >= 0) {
 		gameosKernelFreeMemBlock(g_standby_fb_uid);
@@ -1089,7 +1102,7 @@ static SceUID launch_target_app(
 		if (wait_for_host0_file(target_path) < 0)
 			return INVALID_UID;
 		gameos_overlay_on_suspend();
-		standby_fb_release();
+		standby_fb_release(INVALID_UID);
 	}
 
 	SceIoStat st;
@@ -1193,7 +1206,7 @@ static void run_devkit_host0_loop(void)
 
 		/* Release standby FB cleanly and hand display/OSD to the launched app */
 		gameos_overlay_on_suspend();
-		standby_fb_release();
+		standby_fb_release(ext_pid);
 
 		launch_seq++;
 		char titleid[32];
@@ -1224,7 +1237,7 @@ static void run_devkit_host0_loop(void)
 	gameos_overlay_show_exiting(INVALID_UID);
 	log_flush();
 	ksceKernelDelayThread(BANNER_RESET_DELAY_US);
-	standby_fb_release();
+	standby_fb_release(INVALID_UID);
 	gameos_overlay_stop();
 }
 
@@ -1313,7 +1326,7 @@ static int gameos_main_thread(SceSize args, void *argp)
 
 	SceUID pid = launch_target_app(target_path, storage_ret);
 	if (pid < 0) {
-		standby_fb_release();
+		standby_fb_release(INVALID_UID);
 		if (g_is_tool && is_host0_file_target(target_path) && !g_exit_requested) {
 			log_printf("[host0] direct launch failed; falling back to DevKit Ready mode\n");
 			log_flush();

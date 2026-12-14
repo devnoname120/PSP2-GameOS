@@ -1103,7 +1103,7 @@ int gameos_prepare_boot(const char *self_path, GameosProfile profile, char *err_
 
 	if (fw.is_tool) {
 		uint32_t loader_ver = 0;
-		if (gameosLoaderGetStatus(&loader_ver) != GAMEOS_OK || loader_ver < 0x00010500u) {
+		if (gameosLoaderGetStatus(&loader_ver) != GAMEOS_OK || loader_ver < 0x00010600u) {
 			sce_paf_snprintf(
 				err_buf, err_sz,
 				"The active gameos_loader.skprx must be updated for Development Kit support.\n\n"

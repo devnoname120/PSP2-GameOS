@@ -50,7 +50,7 @@ typedef struct GameosTrampolineHeader {
 
 /* in-RAM fSELF overlay table at GAMEOS_PA_OVERLAY_TABLE */
 #define GAMEOS_OVERLAY_MAGIC		0x534F4D47u	/* "GMOS" */
-#define GAMEOS_OVERLAY_MAX_FILES	12
+#define GAMEOS_OVERLAY_MAX_FILES	16
 
 typedef struct GameosOverlayEntry {
 	char     path[48];

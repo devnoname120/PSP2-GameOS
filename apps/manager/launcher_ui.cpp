@@ -892,7 +892,7 @@ static void on_start_host0_clicked(int32_t type, Handler *self, Event *e, void *
 			L"Add ur0:tai/gameos_loader.skprx under *KERNEL in ur0:tai/config.txt and restart your system.");
 		return;
 	}
-	if (lst.loader_version < 0x00010500u) {
+	if (lst.loader_version < 0x00010600u) {
 		show_ok_dialog(
 			L"The active gameos_loader.skprx must be updated for Development Kit support.\n\n"
 			L"Reinstall GameOS from [Manage GameOS] and restart your system.");

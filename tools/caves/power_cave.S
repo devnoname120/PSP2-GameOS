@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * power_cave.S - Thumb-2 cave for 3.65-CEX bootimage/power.elf
+ * power_cave.S - Thumb-2 cave for 3.60/3.65 bootimage/power.elf
  * (appended at seg0+0xa9a0).
  *
  * Copyright (C) 2026 shoui520
@@ -9,8 +9,9 @@
  * immediately after `cmp.w r5, #444` (r5 = requested frequency in MHz).
  *
  * Extends the ARM frequency selector ladder to accept 445..500 MHz via
- * hardware clock selector 9 (494 MHz ARM / 247 MHz L2), backed by
- * voltageIndex[9] = 1 (factory-fused 444 MHz rail armVoltageTable[1]).
+ * hardware clock selector 15 (500 MHz ARM / 500 MHz L2, unlocked in
+ * os0:kd/lowio.skprx), backed by voltageIndex[15] = 1 (factory-fused
+ * 444 MHz rail armVoltageTable[1]).
  */
 
 	.syntax unified
@@ -28,7 +29,7 @@ cave_arm_500:
 .Lcheck_500:
 	cmp.w	r5, #500
 	bgt.n	.Linvalid
-	movs	r7, #9			/* selector 9: 500 (494) MHz ARM / 247 MHz L2 */
+	movs	r7, #15			/* selector 15: 500 MHz ARM / 500 MHz L2 */
 	b.w	power_arm_apply
 
 .Linvalid:

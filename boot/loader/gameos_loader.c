@@ -28,7 +28,7 @@
 
 extern int ksceKernelGetModuleInfoByAddr(uintptr_t addr, SceKernelModuleInfo *info);
 
-#define GAMEOS_LOADER_VERSION			0x00010500u
+#define GAMEOS_LOADER_VERSION			0x00010600u
 
 /* kernel thread access level & FATFS class modes */
 #define KERNEL_ACCESS_LEVEL				0x80
@@ -61,6 +61,13 @@ extern int ksceKernelGetModuleInfoByAddr(uintptr_t addr, SceKernelModuleInfo *in
 #define NID_LIB_SYSCON_DRIVER			0x60A35F64u
 #define NID_SYSCON_WRITE_SCRATCHPAD		0xE26488B9u
 #define SYSCON_SCRATCHPAD_SUSPEND_OFF	0x0Cu
+
+/* SceDeci4pDfMgr dcmpSendStatusPower offset (identical on 3.60-TOOL and 3.65-TOOL) */
+#define DFMGR_SEND_STATUS_POWER_OFF		0x00002D18u
+#define DCMP_POWER_TARGET_POWERS_OFF	0x80u
+#define DCMP_POWER_TARGET_SUSPENDS		0x81u
+#define DCMP_POWER_TARGET_LINK_FIRST	0x8Eu
+#define DCMP_POWER_TARGET_LINK_SECOND	0x8Fu
 
 /* staging buffer geometry and physical bounds */
 #define STAGE_ALLOC_SIZE				0x00200000u
@@ -172,12 +179,38 @@ static const LoaderProfileFiles s_tool_profile_files[GAMEOS_PROFILE_COUNT] = {
 	},
 };
 
-static SceUID            g_hook_uid   = INVALID_UID;
+static SceUID            g_hook_uid       = INVALID_UID;
 static tai_hook_ref_t    g_hook_ref;
+static SceUID            g_dfmgr_hook_uid = INVALID_UID;
+static tai_hook_ref_t    g_dfmgr_hook_ref;
 
-static SceUID            g_stage_uid  = INVALID_UID;
-static volatile uint32_t g_armed      = 0;
-static volatile uint32_t g_monitor_pa = 0;
+static SceUID            g_stage_uid      = INVALID_UID;
+static volatile uint32_t g_armed          = 0;
+static volatile uint32_t g_monitor_pa     = 0;
+
+static void hook_dfmgr_send_status_power(
+	uint32_t link_index,
+	uint32_t kind,
+	uint32_t state,
+	uint32_t arg)
+{
+	/*
+	 * During an armed warm reset into GameOS, Stock OS SceDeci4pDfMgr sees
+	 * sleepMode == POWER_SLEEP_SUSPEND and sends TARGET_SUSPENDS (0x81) +
+	 * TARGET_LINK_FIRST (0x8e), which sets Grover CP's `suspending = 1` and
+	 * desynchronizes Neighborhood/psp2ctrl when Kermit boots fresh without
+	 * dropping F0006. Rewrite to TARGET_POWERS_OFF (0x80) + TARGET_LINK_SECOND
+	 * (0x8f) so Grover clears `suspending` and performs a clean reboot teardown.
+	 */
+	if (g_armed) {
+		if (kind == DCMP_POWER_TARGET_SUSPENDS)
+			kind = DCMP_POWER_TARGET_POWERS_OFF;
+		else if (kind == DCMP_POWER_TARGET_LINK_FIRST)
+			kind = DCMP_POWER_TARGET_LINK_SECOND;
+	}
+
+	TAI_CONTINUE(void, g_dfmgr_hook_ref, link_index, kind, state, arg);
+}
 
 static int hook_syscon_write_scratchpad(uint32_t offset, const void *data, uint32_t size)
 {
@@ -752,6 +785,8 @@ int gameosLoaderBoot(const GameosBootRequest *user_req)
 	__asm__ volatile("dsb sy" ::: "memory");
 
 	ret = kscePowerRequestSoftReset();
+	if (ret < 0)
+		g_armed = 0;
 
 out:
 	EXIT_SYSCALL(state);
@@ -942,6 +977,8 @@ int gameosLoaderLoadState(const GameosLoadStateRequest *user_req)
 	__asm__ volatile("dsb sy" ::: "memory");
 
 	ret = kscePowerRequestSoftReset();
+	if (ret < 0)
+		g_armed = 0;
 
 out:
 	EXIT_SYSCALL(state);
@@ -1710,6 +1747,26 @@ int module_start(SceSize argc, const void *args)
 		NID_SYSCON_WRITE_SCRATCHPAD,
 		hook_syscon_write_scratchpad);
 
+	if (ksceSblAimgrIsTool()) {
+		uint32_t host_mm = detect_real_fw_kernel() & FW_MAJOR_MINOR_MASK;
+		if (host_mm == (GAMEOS_FW_360 & FW_MAJOR_MINOR_MASK) ||
+		    host_mm == (GAMEOS_FW_365 & FW_MAJOR_MINOR_MASK)) {
+			tai_module_info_t dfmgr_info;
+			memset(&dfmgr_info, 0, sizeof(dfmgr_info));
+			dfmgr_info.size = sizeof(dfmgr_info);
+			if (taiGetModuleInfoForKernel(KERNEL_PID, "SceDeci4pDfMgr", &dfmgr_info) >= 0) {
+				g_dfmgr_hook_uid = taiHookFunctionOffsetForKernel(
+					KERNEL_PID,
+					&g_dfmgr_hook_ref,
+					dfmgr_info.modid,
+					0,
+					DFMGR_SEND_STATUS_POWER_OFF,
+					1,
+					hook_dfmgr_send_status_power);
+			}
+		}
+	}
+
 	return SCE_KERNEL_START_SUCCESS;
 }
 
@@ -1719,6 +1776,11 @@ int module_stop(SceSize argc, const void *args)
 	(void)args;
 
 	release_stage_buf();
+
+	if (g_dfmgr_hook_uid >= 0) {
+		taiHookReleaseForKernel(g_dfmgr_hook_uid, g_dfmgr_hook_ref);
+		g_dfmgr_hook_uid = INVALID_UID;
+	}
 
 	if (g_hook_uid >= 0) {
 		taiHookReleaseForKernel(g_hook_uid, g_hook_ref);

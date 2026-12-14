@@ -60,7 +60,7 @@ NSBL_HOOKS_BIN = os.environ.get(
 )
 
 GAMEOS_OVERLAY_MAGIC = 0x534F4D47
-GAMEOS_OVERLAY_MAX_FILES = 12
+GAMEOS_OVERLAY_MAX_FILES = 16
 GAMEOS_MAX_NSBL_SIZE = 0x00030000
 GAMEOS_MAX_BUNDLE_SIZE = 0x000C0000
 HOOKS_PAD_SIZE = 0x4000
@@ -144,6 +144,7 @@ FW_CONFIGS = {
             "delta": 0x0,
         },
         "modulemgr": {"path": 0x8100d4e4, "flags": 0x8100d0a4},
+        "threadmgr": {"attr_cbz": 0x810063d6},
         "appmgr": {
             "sr1": (0x810012d8, "26f0f6ec"),
             "sr2": (0x810013ce, "26f07cec"),
@@ -152,6 +153,7 @@ FW_CONFIGS = {
             "tid": 0x8101828c, "tid_pass": 0x810182e0, "tid_fail": 0x81018302,
             "non_pfs": (0x8101f438, "00f02886"),
             "fios": 0x8101f7bc, "fios_dst": 0x8101f7a6,
+            "dbg_sema_orig": "1bf076eb",
             "resume_cave_va": 0x8104ee50,
             "lock_mutex": 0x81027e08, "unlock_mutex": 0x81027e38, "get_tid": 0x81027f18,
         },
@@ -202,6 +204,7 @@ FW_CONFIGS = {
             "delta": 0xe4,
         },
         "modulemgr": {"path": 0x8100d434, "flags": 0x8100ced4},
+        "threadmgr": {"attr_cbz": 0x8100636e},
         "appmgr": {
             "sr1": (0x810012d8, "26f000ed"),
             "sr2": (0x810013ce, "26f086ec"),
@@ -210,6 +213,7 @@ FW_CONFIGS = {
             "tid": 0x81017f90, "tid_pass": 0x81017fe4, "tid_fail": 0x81018006,
             "non_pfs": None,
             "fios": 0x810230d2, "fios_dst": 0x810230bc,
+            "dbg_sema_orig": "1bf080eb",
             "resume_cave_va": 0x8104ee70,
             "lock_mutex": 0x81027e1c, "unlock_mutex": 0x81027e4c, "get_tid": 0x81027f2c,
         },
@@ -505,9 +509,10 @@ def append_sce_relocs_form0(buf, entries, name):
     print(f"  [{name}] appended {len(entries)} form=0 PT_SCE_RELA entries (+{len(blob)}B)")
 
 
-def pack_fself(elf_path, out_skprx, like_skprx):
+def pack_fself(elf_path, out_skprx, like_skprx, compress=False):
+    comp_flag = "--compress" if compress else "--no-compress"
     subprocess.run(
-        ["python3", MKFSELF, "--like", like_skprx, "--no-compress", elf_path, out_skprx],
+        ["python3", MKFSELF, "--like", like_skprx, comp_flag, elf_path, out_skprx],
         check=True,
     )
 
@@ -652,7 +657,7 @@ def build_sysmem():
     elf_out = os.path.join(OUT_DIR, "sysmem.elf")
     skprx_out = os.path.join(OUT_DIR, "sysmem.skprx")
     open(elf_out, "wb").write(buf)
-    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/sysmem.skprx"))
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/sysmem.skprx"), compress=True)
 
     for va, _, rep in code_patches:
         print(disasm_thumb(buf[seg0_off + va - seg0_va:seg0_off + va - seg0_va + len(rep)], va))
@@ -686,7 +691,7 @@ def build_acmgr():
     elf_out = os.path.join(OUT_DIR, "acmgr.elf")
     skprx_out = os.path.join(OUT_DIR, "acmgr.skprx")
     open(elf_out, "wb").write(buf)
-    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/acmgr.skprx"))
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/acmgr.skprx"), compress=True)
 
     tbl = struct.unpack_from("<8I", buf, seg0_off + (c["tbl_base"] - seg0_va))
     print(f"  fatfsUserPermissions = {[hex(x) for x in tbl]}")
@@ -739,7 +744,7 @@ def build_authmgr():
     elf_out = os.path.join(OUT_DIR, "authmgr.elf")
     skprx_out = os.path.join(OUT_DIR, "authmgr.skprx")
     open(elf_out, "wb").write(buf)
-    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/authmgr.skprx"))
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/authmgr.skprx"), compress=True)
 
     for va, _, rep in patches:
         print(disasm_thumb(buf[seg0_off + va - seg0_va:seg0_off + va - seg0_va + len(rep)], va))
@@ -779,7 +784,7 @@ def build_sdif():
     elf_out = os.path.join(OUT_DIR, "sdif.elf")
     skprx_out = os.path.join(OUT_DIR, "sdif.skprx")
     open(elf_out, "wb").write(buf)
-    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/sdif.skprx"))
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/sdif.skprx"), compress=True)
 
     for va, _, rep in patches:
         print(disasm_thumb(buf[seg0_off + va - seg0_va:seg0_off + va - seg0_va + len(rep)], va))
@@ -829,7 +834,7 @@ def build_sdstor():
     elf_out = os.path.join(OUT_DIR, "sdstor.elf")
     skprx_out = os.path.join(OUT_DIR, "sdstor.skprx")
     open(elf_out, "wb").write(buf)
-    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/sdstor.skprx"))
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/sdstor.skprx"), compress=True)
 
     for va, _, rep in patches:
         print(disasm_thumb(buf[seg0_off + va - seg0_va:seg0_off + va - seg0_va + len(rep)], va))
@@ -860,7 +865,7 @@ def build_iofilemgr():
     elf_out = os.path.join(OUT_DIR, "iofilemgr.elf")
     skprx_out = os.path.join(OUT_DIR, "iofilemgr.skprx")
     open(elf_out, "wb").write(buf)
-    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/iofilemgr.skprx"))
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/iofilemgr.skprx"), compress=True)
 
     print(disasm_thumb(buf[seg0_off + (0x8100029a - seg0_va):seg0_off + (0x810002ac - seg0_va)], 0x8100029a))
     print(f"  -> wrote {skprx_out} ({os.path.getsize(skprx_out)} bytes)")
@@ -912,7 +917,7 @@ def build_sysstatemgr(cfg_path, out_stem, keep_bootimage=False):
     elf_out = os.path.join(OUT_DIR, f"{out_stem}.elf")
     skprx_out = os.path.join(OUT_DIR, f"{out_stem}.skprx")
     open(elf_out, "wb").write(buf)
-    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/sysstatemgr.skprx"))
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/sysstatemgr.skprx"), compress=True)
 
     str_off = seg0_off + (c["dolce"] - seg0_va)
     print("  strings:", repr(bytes(buf[str_off:str_off + 53])))
@@ -999,7 +1004,7 @@ def build_processmgr(kd_mb, phycont_mb, out_stem):
     elf_out = os.path.join(OUT_DIR, f"{out_stem}.elf")
     skprx_out = os.path.join(OUT_DIR, f"{out_stem}.skprx")
     open(elf_out, "wb").write(buf)
-    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/processmgr.skprx"))
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/processmgr.skprx"), compress=True)
     return skprx_out
 
 
@@ -1056,7 +1061,7 @@ def build_processmgr_tool(game_mb, out_stem):
     elf_out = os.path.join(OUT_DIR, f"{out_stem}.elf")
     skprx_out = os.path.join(OUT_DIR, f"{out_stem}.skprx")
     open(elf_out, "wb").write(buf)
-    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/processmgr.skprx"))
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/processmgr.skprx"), compress=True)
     return skprx_out
 
 
@@ -1110,9 +1115,9 @@ def build_power():
     )
 
     patches = [
-        # voltageIndex[9] (0x810098e9): 0 -> 1 (safe factory-fused 444 MHz ARM rail)
-        (0x810098e9, b"\x00", b"\x01"),
-        # scePowerSetArmClockFrequency (0x81003038): extend >444 ladder to selector 9 (500 MHz)
+        # voltageIndex[15] (0x810098ef): 0 -> 1 (safe factory-fused 444 MHz ARM rail)
+        (0x810098ef, b"\x00", b"\x01"),
+        # scePowerSetArmClockFrequency (0x81003038): extend >444 ladder to selector 15 (500 MHz ARM / 500 MHz L2)
         (0x810030ee, bytes.fromhex("3bdc0e27a9e7"),
          assemble_thumb("b.w target; nop", 0x810030ee, {"target": cave_va | 1})),
         # Disable auto-clock-down for all ARM clocks >= 444 MHz (444 and 500 MHz)
@@ -1447,8 +1452,150 @@ def build_modulemgr():
     elf_out = os.path.join(OUT_DIR, "modulemgr.elf")
     skprx_out = os.path.join(OUT_DIR, "modulemgr.skprx")
     open(elf_out, "wb").write(buf)
-    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/modulemgr.skprx"))
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/modulemgr.skprx"), compress=True)
 
+    print(f"  -> wrote {skprx_out} ({os.path.getsize(skprx_out)} bytes)")
+    return skprx_out
+
+
+# ==============================================================================
+# 6f. os0:kd/lowio.elf -> lowio.skprx (Unlock ARM clock selector 15: 500/500 L2)
+# ==============================================================================
+def build_lowio():
+    print(f"\n=== Patching lowio.elf [{CFG['label']}] (Unlock selector 15: 500 MHz ARM / 500 MHz L2) ===")
+    src = fw_kd_elf("lowio")
+    buf = bytearray(open(src, "rb").read())
+    _, _, phdrs = parse_elf_phdrs(buf)
+    relocs = decode_sce_reloc_offsets(buf, phdrs)
+    seg0_off, seg0_va = phdrs[0][1], phdrs[0][2]
+
+    patches = [
+        # ScePervasiveForDriver_E9D95643: `bic.w r3, r0, #4` -> `mov r3, r0; nop`
+        # Keeps undefined mode 11 rejected (`cmp r3, #11; beq err`) while allowing mode 15 (500/500 L2).
+        (0x81000f64, bytes.fromhex("20f00403"),
+         assemble_thumb("mov r3, r0; nop", 0x81000f64)),
+    ]
+    check_no_reloc_overlap("lowio.elf", relocs, seg0_va, patches)
+    patch_bytes_checked(buf, seg0_off, seg0_va, patches, "lowio.elf")
+
+    elf_out = os.path.join(OUT_DIR, "lowio.elf")
+    skprx_out = os.path.join(OUT_DIR, "lowio.skprx")
+    open(elf_out, "wb").write(buf)
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/lowio.skprx"), compress=True)
+
+    print(disasm_thumb(buf[seg0_off + (0x81000f60 - seg0_va):seg0_off + (0x81000f70 - seg0_va)], 0x81000f60))
+    print(f"  -> wrote {skprx_out} ({os.path.getsize(skprx_out)} bytes)")
+    return skprx_out
+
+
+# ==============================================================================
+# 6g. os0:kd/threadmgr.elf -> threadmgr.skprx (Native 4th core CPU3 + thread attrs)
+# ==============================================================================
+def build_threadmgr():
+    c = CFG["threadmgr"]
+    print(f"\n=== Patching threadmgr.elf [{CFG['label']}] (Native 4th core CPU3 + SystemProgram attrs) ===")
+    src = fw_kd_elf("threadmgr")
+    buf = bytearray(open(src, "rb").read())
+    _, _, phdrs = parse_elf_phdrs(buf)
+    relocs = decode_sce_reloc_offsets(buf, phdrs)
+    seg0_off, seg0_va = phdrs[0][1], phdrs[0][2]
+
+    patches = [
+        # checkCpuAffinityMaskPhy (PROCESS_TYPE_GAME): `bics.w r0, r0, #7` -> `bics.w r0, r0, #0xf`
+        # Allows games to target CPU3 (0x8 / 0x80000) natively without SCE_KERNEL_ERROR_ILLEGAL_CPU_AFFINITY_MASK.
+        (0x81001162, bytes.fromhex("30f00700"),
+         assemble_thumb("bics.w r0, r0, #0xf", 0x81001162)),
+        # createThread: allow SystemProgram thread attributes (e.g. THREAD_ATTR_UNLIMITED) for game processes
+        (c["attr_cbz"], bytes.fromhex("20b3"),
+         assemble_thumb("nop", c["attr_cbz"])),
+    ]
+    check_no_reloc_overlap("threadmgr.elf", relocs, seg0_va, patches)
+    patch_bytes_checked(buf, seg0_off, seg0_va, patches, "threadmgr.elf")
+
+    elf_out = os.path.join(OUT_DIR, "threadmgr.elf")
+    skprx_out = os.path.join(OUT_DIR, "threadmgr.skprx")
+    open(elf_out, "wb").write(buf)
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/threadmgr.skprx"), compress=True)
+
+    print(disasm_thumb(buf[seg0_off + (0x8100115c - seg0_va):seg0_off + (0x8100116c - seg0_va)], 0x8100115c))
+    print(f"  -> wrote {skprx_out} ({os.path.getsize(skprx_out)} bytes)")
+    return skprx_out
+
+
+# ==============================================================================
+# 6h. os0:kd/hdmi.elf -> hdmi.skprx (AD80244 warm-reset W1C clear + power cycle)
+# ==============================================================================
+def build_hdmi():
+    print(f"\n=== Patching hdmi.elf [{CFG['label']}] (AD80244 warm-reset recovery for DevKit / PS TV) ===")
+    src = fw_kd_elf("hdmi")
+    buf = bytearray(open(src, "rb").read())
+    _, _, phdrs = parse_elf_phdrs(buf)
+    relocs = decode_sce_reloc_offsets(buf, phdrs)
+    seg0_off, seg0_va = phdrs[0][1], phdrs[0][2]
+    cave_va = 0x8100c460
+
+    cave = assemble_cave_file(
+        os.path.join(CAVES_DIR, "hdmi_cave.S"),
+        cave_va,
+        defsyms={
+            "hdmi_i2c_write":        0x810056dc | 1,  # Thumb internal helper
+            "hdmi_ad80244_power_on": 0x8100590c | 1,  # Thumb HdmiDeviceAD80244PowerOn
+            "hdmi_delay_thread":     0x81009c64,      # ARM import stub (sceKernelDelayThread)
+        },
+    )
+
+    patches = [
+        # fixedRegisters[] @ 0x8100acb0: W1C-clear CEC (0x93) and MAIN (0x96, 0x97) intr status regs
+        (0x8100acb0,
+         bytes.fromhex("920093009400950096009700"),
+         bytes.fromhex("920093ff9400950096ff97ff")),
+        # Redirect sole caller of HdmiDeviceAD80244PowerOn() -> cave_hdmi_power_on
+        (0x81005622,
+         bytes.fromhex("00f073f9"),
+         assemble_thumb("bl target", 0x81005622, {"target": cave_va | 1})),
+    ]
+    check_no_reloc_overlap("hdmi.elf", relocs, seg0_va, patches)
+    patch_bytes_checked(buf, seg0_off, seg0_va, patches, "hdmi.elf")
+    append_seg0_cave(buf, cave_va, cave, "hdmi.elf")
+
+    elf_out = os.path.join(OUT_DIR, "hdmi.elf")
+    skprx_out = os.path.join(OUT_DIR, "hdmi.skprx")
+    open(elf_out, "wb").write(buf)
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/hdmi.skprx"), compress=True)
+
+    print("  -- hdmi cave --")
+    print(disasm_thumb(cave, cave_va))
+    print(f"  -> wrote {skprx_out} ({os.path.getsize(skprx_out)} bytes)")
+    return skprx_out
+
+
+# ==============================================================================
+# 6i. os0:kd/display.elf -> display.skprx (VCP GetScreenshot standby FB fallback)
+# ==============================================================================
+def build_display():
+    print(f"\n=== Patching display.elf [{CFG['label']}] (captureFrameBufDmac vblank fallback for DECI4P VCP) ===")
+    src = fw_kd_elf("display")
+    buf = bytearray(open(src, "rb").read())
+    _, _, phdrs = parse_elf_phdrs(buf)
+    relocs = decode_sce_reloc_offsets(buf, phdrs)
+    seg0_off, seg0_va = phdrs[0][1], phdrs[0][2]
+
+    patches = [
+        # captureFrameBufDmac (SceDisplayForDriver_707EEE2E): when pls != NULL && pls->frameEvent <= 0
+        # (e.g. SCE_KERNEL_PROCESS_ID standby FB), fall through to sceDisplayWaitVblankStartInternal(head)
+        # instead of failing with SCE_DISPLAY_ERROR_NO_FRAME_BUFFER.
+        (0x81005590, bytes.fromhex("40f35581"),
+         assemble_thumb("ble.w target", 0x81005590, {"target": 0x810057f6 | 1})),
+    ]
+    check_no_reloc_overlap("display.elf", relocs, seg0_va, patches)
+    patch_bytes_checked(buf, seg0_off, seg0_va, patches, "display.elf")
+
+    elf_out = os.path.join(OUT_DIR, "display.elf")
+    skprx_out = os.path.join(OUT_DIR, "display.skprx")
+    open(elf_out, "wb").write(buf)
+    pack_fself(elf_out, skprx_out, fw_path("fs/os0/kd/display.skprx"), compress=True)
+
+    print(disasm_thumb(buf[seg0_off + (0x81005582 - seg0_va):seg0_off + (0x81005596 - seg0_va)], 0x81005582))
     print(f"  -> wrote {skprx_out} ({os.path.getsize(skprx_out)} bytes)")
     return skprx_out
 
@@ -1622,6 +1769,12 @@ def build_appmgr():
         # sceAppMgrLaunchAppForDebugger: request.notifyBootComplete = (opt->flags >> 31)
         (0x8100cd1c,  bytes.fromhex("8df8d230"),
          assemble_thumb("bl target", 0x8100cd1c, {"target": (resume_cave_va + 0x04) | 1})),
+        # sceAppMgrLaunchAppForDebugger: skip waitSemaForDebuggerShellEventCount() (no SceShell to signal)
+        (0x8100c7b8,  bytes.fromhex(c["dbg_sema_orig"]),
+         assemble_thumb("movs r0, #0; nop", 0x8100c7b8)),
+        # sceAppMgrLiveAreaOperationByNameForLoadp: return 0 immediately (avoids infinite wait on SceShell)
+        (0x810096aa,  bytes.fromhex("06460d46"),
+         assemble_thumb("movs r0, #0; pop {r3, r4, r5, r6, r7, pc}", 0x810096aa)),
     ]
     if c["non_pfs"] is not None:
         np_va, np_orig = c["non_pfs"]
@@ -1653,7 +1806,7 @@ def build_bundle(out_path, files):
     hooks = open(NSBL_HOOKS_BIN, "rb").read()
     assert len(hooks) <= HOOKS_PAD_SIZE, f"nsbl_hooks.bin too large: {len(hooks)}"
 
-    # GameosOverlayTable header size: 8 + 12 * (48 + 8) = 680 -> align payload start to 0x40
+    # GameosOverlayTable header size: 8 + 16 * (48 + 8) = 904 -> align payload start to 0x40
     tbl_hdr_size = 8 + GAMEOS_OVERLAY_MAX_FILES * 56
     data_start = align_up(tbl_hdr_size, 0x40)
 
@@ -1704,6 +1857,10 @@ def main():
     sdstor = build_sdstor()
     iofilemgr = build_iofilemgr()
     modulemgr = build_modulemgr()
+    lowio = build_lowio()
+    threadmgr = build_threadmgr()
+    hdmi = build_hdmi()
+    display = build_display()
 
     sysstatemgr = build_sysstatemgr("ur0:gameos/psp2config.txt", "sysstatemgr")
     sysstatemgr_net = build_sysstatemgr("ur0:gameos/psp2cfg_n.txt", "sysstatemgr_net")
@@ -1740,6 +1897,10 @@ def main():
         ("os0:kd/iofilemgr.skprx", iofilemgr),
         ("os0:kd/authmgr.skprx",   authmgr),
         ("os0:kd/modulemgr.skprx", modulemgr),
+        ("os0:kd/lowio.skprx",     lowio),
+        ("os0:kd/threadmgr.skprx", threadmgr),
+        ("os0:kd/hdmi.skprx",      hdmi),
+        ("os0:kd/display.skprx",   display),
     ]
 
     build_bundle(
