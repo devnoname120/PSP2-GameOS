@@ -167,6 +167,8 @@ enum PendingAction {
 	ACT_LAUNCH_SELECTED_APP,
 	ACT_LOAD_SELECTED_STATE,
 	ACT_LAUNCH_HOST0,
+	ACT_EDIT_TAIHEN_CFG,
+	ACT_DECLINED_TAIHEN_CFG,
 };
 
 enum WorkerKind {
@@ -256,8 +258,9 @@ static volatile int           g_reactivate_top    = 0;
 static volatile WorkerKind g_worker_kind = WORK_NONE;
 static volatile int        g_worker_done = 0;
 static int                 g_worker_ret  = 0;
-static GameosInstallResult g_install_res;
-static char                g_delete_err[192];
+static GameosInstallResult     g_install_res;
+static GameosTaihenConfigState g_taihen_cfg;
+static char                    g_delete_err[192];
 
 static int g_boot_requested = 0;
 
@@ -382,6 +385,8 @@ static void on_common_dialog_button(int32_t dialogId, int32_t button, void *arg)
 
 	if (button == CGD_BTN_YES && yes_act != ACT_NONE)
 		g_deferred_action = yes_act;
+	else if (yes_act == ACT_EDIT_TAIHEN_CFG)
+		g_deferred_action = ACT_DECLINED_TAIHEN_CFG;
 	else
 		g_reactivate_top = 1;
 }
@@ -1748,6 +1753,60 @@ static void handle_deferred_action(void)
 	case ACT_LAUNCH_HOST0:
 		request_boot_self(GAMEOS_BOOT_CFG_HOST0_WAIT);
 		break;
+	case ACT_EDIT_TAIHEN_CFG: {
+		GameosTaihenConfigState st;
+		char bak_path[96];
+		char err_buf[256];
+		int  already = 0;
+
+		sce_paf_memset(&st, 0, sizeof(st));
+		bak_path[0] = '\0';
+		err_buf[0]  = '\0';
+
+		int er = gameos_configure_taihen_config(
+			&st, bak_path, sizeof(bak_path), &already, err_buf, sizeof(err_buf));
+		if (er != GAMEOS_TAIHEN_OK) {
+			show_ok_dialog(utf8_to_ws(err_buf[0] ? err_buf : "Failed to update taiHEN config."));
+		} else {
+			char msg[384];
+			const char *cfg_p = st.config_path[0] ? st.config_path : GAMEOS_TAIHEN_UR0_CFG;
+			if (already) {
+				sce_paf_snprintf(
+					msg, sizeof(msg),
+					"%s is already listed under *KERNEL in %s.\n\n"
+					"Restart your system to activate GameOS.",
+					GAMEOS_TAIHEN_LOADER_ENTRY, cfg_p);
+			} else if (bak_path[0]) {
+				sce_paf_snprintf(
+					msg, sizeof(msg),
+					"Updated %s.\n\n"
+					"Original config backed up to:\n%s\n\n"
+					"Restart your system to activate GameOS.",
+					cfg_p, bak_path);
+			} else {
+				sce_paf_snprintf(
+					msg, sizeof(msg),
+					"Created %s with %s under *KERNEL.\n\n"
+					"Restart your system to activate GameOS.",
+					cfg_p, GAMEOS_TAIHEN_LOADER_ENTRY);
+			}
+			show_ok_dialog(utf8_to_ws(msg));
+		}
+		break;
+	}
+	case ACT_DECLINED_TAIHEN_CFG: {
+		char msg[320];
+		const char *cfg_p = g_taihen_cfg.config_path[0]
+		                  ? g_taihen_cfg.config_path
+		                  : GAMEOS_TAIHEN_UR0_CFG;
+		sce_paf_snprintf(
+			msg, sizeof(msg),
+			"No changes were made to %s.\n\n"
+			"Add %s under *KERNEL in %s and restart your system to activate GameOS.",
+			cfg_p, GAMEOS_TAIHEN_LOADER_ENTRY, cfg_p);
+		show_ok_dialog(utf8_to_ws(msg));
+		break;
+	}
 	default:
 		break;
 	}
@@ -1777,8 +1836,51 @@ static void handle_worker_completion(void)
 		GameosLoaderStatus lst;
 		gameos_query_loader_status(&lst);
 
-		char msg[256];
+		sce_paf_memset(&g_taihen_cfg, 0, sizeof(g_taihen_cfg));
+		int t_ret = gameos_inspect_taihen_config(&g_taihen_cfg);
+
+		char msg[384];
 		const char *fw_label = g_install_res.fw_tag[0] ? g_install_res.fw_tag : "CEX";
+		const char *cfg_p    = g_taihen_cfg.config_path[0]
+		                     ? g_taihen_cfg.config_path
+		                     : GAMEOS_TAIHEN_UR0_CFG;
+		const char *dir_p    = g_taihen_cfg.dir_path[0]
+		                     ? g_taihen_cfg.dir_path
+		                     : GAMEOS_TAIHEN_UR0_DIR;
+
+		if (t_ret == GAMEOS_TAIHEN_OK && !g_taihen_cfg.has_loader_entry) {
+			if (g_taihen_cfg.exists) {
+				sce_paf_snprintf(
+					msg, sizeof(msg),
+					"GameOS (%s) has been installed.\n\n"
+					"Automatically edit %s to add %s under *KERNEL?\n\n"
+					"A backup of your original config will be saved in %s/.",
+					fw_label, cfg_p, GAMEOS_TAIHEN_LOADER_ENTRY, dir_p);
+			} else {
+				sce_paf_snprintf(
+					msg, sizeof(msg),
+					"GameOS (%s) has been installed.\n\n"
+					"No taiHEN config.txt was found. Create %s with %s under *KERNEL?",
+					fw_label, cfg_p, GAMEOS_TAIHEN_LOADER_ENTRY);
+			}
+			show_yesno_dialog(utf8_to_ws(msg), ACT_EDIT_TAIHEN_CFG);
+			return;
+		}
+
+		if (t_ret == GAMEOS_TAIHEN_OK &&
+		    g_taihen_cfg.has_loader_entry &&
+		    !g_taihen_cfg.loader_file_exists) {
+			sce_paf_snprintf(
+				msg, sizeof(msg),
+				"GameOS (%s) has been installed.\n\n"
+				"Note: %s references %s, which was not found on disk.\n"
+				"Update that line to %s and restart your system.",
+				fw_label, cfg_p, g_taihen_cfg.loader_entry_path,
+				GAMEOS_TAIHEN_LOADER_ENTRY);
+			show_ok_dialog(utf8_to_ws(msg));
+			return;
+		}
+
 		if (lst.stub_linked) {
 			sce_paf_snprintf(
 				msg, sizeof(msg),
@@ -1787,9 +1889,9 @@ static void handle_worker_completion(void)
 			sce_paf_snprintf(
 				msg, sizeof(msg),
 				"GameOS (%s) has been installed.\n\n"
-				"Add ur0:tai/gameos_loader.skprx under *KERNEL in ur0:tai/config.txt "
-				"and restart your system.",
-				fw_label);
+				"%s is already listed in %s.\n\n"
+				"Restart your system to activate GameOS.",
+				fw_label, GAMEOS_TAIHEN_LOADER_ENTRY, cfg_p);
 		}
 		show_ok_dialog(utf8_to_ws(msg));
 		return;

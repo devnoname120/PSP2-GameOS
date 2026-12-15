@@ -16,7 +16,7 @@
  * executable load cleanly even when the exporting kernel module is absent.
  * At load time, SceKernelModulemgr overwrites resolved syscall stubs with an
  * ARM `MOVW r12, #syscall_num` sequence; unresolved weak stubs remain unpatched
- * and are detected by `is_syscall_stub_linked()` before any call is made.
+ * and are detected by `gameos_sdk_is_stub_linked()` before any call is made.
  */
 
 	.arch armv7a
@@ -37,6 +37,8 @@
 	.equ NID_FN_LOADER_GET_STATUS,     0xE9F99A09
 	.equ NID_FN_LOADER_CHECK_PROFILE,  0x0001214A
 	.equ NID_FN_LOADER_WRITE_BOOT_CFG, 0xD379386F
+	.equ NID_FN_LOADER_GET_REAL_FW,    0x0C0EE181
+	.equ NID_FN_LOADER_GET_UNIT_TYPE,  0x4D5CFB53
 
 /* GameosRuntime syscall function NIDs (generated from kernel/stubs/exports.yml) */
 	.equ NID_FN_RUNTIME_GET_VERSION,   0x474D5201
@@ -55,12 +57,14 @@
 /* Stock-OS warm-reset loader syscalls (ur0:tai/gameos_loader.skprx) */
 	.section .vitalink.fstubs.GameosLoader, "ax", %progbits
 
-	DEFINE_WEAK_STUB gameosLoaderBoot,         NID_LIB_GAMEOS_LOADER, NID_FN_LOADER_BOOT
-	DEFINE_WEAK_STUB gameosLoaderGetStatus,    NID_LIB_GAMEOS_LOADER, NID_FN_LOADER_GET_STATUS
-	DEFINE_WEAK_STUB gameosLoaderCheckProfile, NID_LIB_GAMEOS_LOADER, NID_FN_LOADER_CHECK_PROFILE
-	DEFINE_WEAK_STUB gameosLoaderWriteBootCfg, NID_LIB_GAMEOS_LOADER, NID_FN_LOADER_WRITE_BOOT_CFG
+	DEFINE_WEAK_STUB gameosLoaderBoot,             NID_LIB_GAMEOS_LOADER, NID_FN_LOADER_BOOT
+	DEFINE_WEAK_STUB gameosLoaderGetStatus,        NID_LIB_GAMEOS_LOADER, NID_FN_LOADER_GET_STATUS
+	DEFINE_WEAK_STUB gameosLoaderCheckProfile,     NID_LIB_GAMEOS_LOADER, NID_FN_LOADER_CHECK_PROFILE
+	DEFINE_WEAK_STUB gameosLoaderWriteBootCfg,     NID_LIB_GAMEOS_LOADER, NID_FN_LOADER_WRITE_BOOT_CFG
+	DEFINE_WEAK_STUB gameosLoaderGetRealFwVersion, NID_LIB_GAMEOS_LOADER, NID_FN_LOADER_GET_REAL_FW
+	DEFINE_WEAK_STUB gameosLoaderGetUnitType,      NID_LIB_GAMEOS_LOADER, NID_FN_LOADER_GET_UNIT_TYPE
 
 /* GameOS runtime identification syscall (ur0:gameos/gameos_stubs.skprx) */
 	.section .vitalink.fstubs.GameosRuntime, "ax", %progbits
 
-	DEFINE_WEAK_STUB gameosRuntimeGetVersion,  NID_LIB_GAMEOS_RUNTIME, NID_FN_RUNTIME_GET_VERSION
+	DEFINE_WEAK_STUB gameosRuntimeGetVersion,      NID_LIB_GAMEOS_RUNTIME, NID_FN_RUNTIME_GET_VERSION

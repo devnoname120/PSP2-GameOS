@@ -11,6 +11,8 @@ project(gameos_sdk C ASM)
 
 add_library(gameos_sdk STATIC
   src/gameos_booter.c
+  src/gameos_install.c
+  src/gameos_inflate.c
   src/gameos_stubs.S
 )
 
@@ -28,7 +30,9 @@ target_link_libraries(gameos_sdk INTERFACE
   SceDisplay_stub
   SceGxm_stub
   SceIofilemgr_stub
+  SceKernelModulemgr_stub
   SceKernelThreadMgr_stub
+  ScePower_stub
   SceSysmem_stub
 )
 

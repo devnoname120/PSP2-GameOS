@@ -1006,6 +1006,77 @@ int gameos_install(GameosInstallResult *out)
 	return SYNC_OK;
 }
 
+int gameos_inspect_taihen_config(GameosTaihenConfigState *out)
+{
+	if (!out)
+		return GAMEOS_TAIHEN_ERR_ARG;
+
+	char *scratch = (char *)sce_paf_malloc(GAMEOS_TAIHEN_CFG_MAX_BYTES);
+	if (!scratch)
+		return SYNC_ERR_NO_MEM;
+
+	int ret = gameos_taihen_inspect_active(out, scratch, GAMEOS_TAIHEN_CFG_MAX_BYTES);
+	sce_paf_free(scratch);
+	return ret;
+}
+
+int gameos_configure_taihen_config(
+	GameosTaihenConfigState *out_state,
+	char *out_bak_path,
+	size_t out_bak_sz,
+	int *out_already,
+	char *err_buf,
+	size_t err_sz)
+{
+	if (err_buf && err_sz > 0)
+		err_buf[0] = '\0';
+
+	GameosTaihenConfigState local_state;
+	GameosTaihenConfigState *st = out_state ? out_state : &local_state;
+
+	char *src_buf = (char *)sce_paf_malloc(GAMEOS_TAIHEN_CFG_MAX_BYTES);
+	char *dst_buf = (char *)sce_paf_malloc(GAMEOS_TAIHEN_CFG_MAX_BYTES + 128u);
+	if (!src_buf || !dst_buf) {
+		if (src_buf)
+			sce_paf_free(src_buf);
+		if (dst_buf)
+			sce_paf_free(dst_buf);
+		if (err_buf && err_sz > 0)
+			sce_paf_snprintf(err_buf, err_sz, "Insufficient memory to edit taiHEN config.");
+		return SYNC_ERR_NO_MEM;
+	}
+
+	int ret = gameos_taihen_apply_loader_edit(
+		src_buf, GAMEOS_TAIHEN_CFG_MAX_BYTES,
+		dst_buf, GAMEOS_TAIHEN_CFG_MAX_BYTES + 128u,
+		st, out_bak_path, out_bak_sz, out_already);
+
+	sce_paf_free(dst_buf);
+	sce_paf_free(src_buf);
+
+	if (ret != GAMEOS_TAIHEN_OK && err_buf && err_sz > 0) {
+		const char *cfg_p = st->config_path[0] ? st->config_path : GAMEOS_TAIHEN_UR0_CFG;
+		if (ret == GAMEOS_TAIHEN_ERR_BACKUP) {
+			sce_paf_snprintf(
+				err_buf, err_sz,
+				"Failed to back up %s.\n\nNo changes were made. Please edit it manually.",
+				cfg_p);
+		} else if (ret == GAMEOS_TAIHEN_ERR_TOO_LARGE) {
+			sce_paf_snprintf(
+				err_buf, err_sz,
+				"%s is too large to edit automatically.\n\nPlease add %s under *KERNEL manually.",
+				cfg_p, GAMEOS_TAIHEN_LOADER_ENTRY);
+		} else {
+			sce_paf_snprintf(
+				err_buf, err_sz,
+				"Failed to update %s (err %d).\n\nPlease add %s under *KERNEL manually.",
+				cfg_p, ret, GAMEOS_TAIHEN_LOADER_ENTRY);
+		}
+	}
+
+	return ret;
+}
+
 static void remove_dir_recursive(const char *path)
 {
 	SceUID dir = sceIoDopen(path);
@@ -1093,11 +1164,16 @@ int gameos_prepare_boot(const char *self_path, GameosProfile profile, char *err_
 	}
 
 	if (!is_loader_stub_linked()) {
+		GameosTaihenConfigState tcfg;
+		const char *cfg_path = GAMEOS_TAIHEN_UR0_CFG;
+		if (gameos_inspect_taihen_config(&tcfg) == GAMEOS_TAIHEN_OK && tcfg.config_path[0])
+			cfg_path = tcfg.config_path;
+
 		sce_paf_snprintf(
 			err_buf, err_sz,
 			"The GameOS kernel plugin is not active.\n\n"
-			"Add ur0:tai/gameos_loader.skprx under *KERNEL in ur0:tai/config.txt "
-			"and restart your system.");
+			"Add %s under *KERNEL in %s and restart your system.",
+			GAMEOS_TAIHEN_LOADER_ENTRY, cfg_path);
 		return SYNC_ERR_LOADER_INACTIVE;
 	}
 

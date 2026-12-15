@@ -12,6 +12,7 @@
 
 extern "C" {
 #include "../../include/gameos_shared.h"
+#include "../../include/gameos_taihen_cfg.h"
 }
 
 #define GAMEOS_MEMTEST_SELF_PATH	"ux0:app/GMOS00000/memtest.self"
@@ -65,6 +66,14 @@ void gameos_query_loader_status(GameosLoaderStatus *out);
 int  gameos_is_installed(void);
 int  gameos_is_profile_installed(GameosProfile profile);
 int  gameos_install(GameosInstallResult *out);
+int  gameos_inspect_taihen_config(GameosTaihenConfigState *out);
+int  gameos_configure_taihen_config(
+	GameosTaihenConfigState *out_state,
+	char *out_bak_path,
+	size_t out_bak_sz,
+	int *out_already,
+	char *err_buf,
+	size_t err_sz);
 int  gameos_delete(char *err_buf, size_t err_sz);
 int  gameos_prepare_boot(const char *self_path, GameosProfile profile, char *err_buf, size_t err_sz);
 int  gameos_execute_boot(GameosProfile profile);

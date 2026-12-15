@@ -154,11 +154,12 @@ manager: loader patch supervisor stubs net_ps_stub memtest
 	$(PAF_CMAKE) --build $(BUILD)/apps/manager
 
 dist: nid_check memtest sdk sdk_example manager
-	@mkdir -p $(DIST)/sdk/include $(DIST)/sdk/lib $(DIST)/sdk/example
+	@mkdir -p $(DIST)/sdk/include $(DIST)/sdk/lib $(DIST)/sdk/cmake $(DIST)/sdk/example
 	cp $(BUILD)/boot/loader/gameos_loader.skprx $(DIST)/gameos_loader.skprx
 	cp $(BUILD)/apps/manager/GameOS.vpk         $(DIST)/GameOS.vpk
 	cp sdk/include/gameos_sdk.h                 $(DIST)/sdk/include/gameos_sdk.h
 	cp $(BUILD)/sdk/libgameos_sdk.a             $(DIST)/sdk/lib/libgameos_sdk.a
+	cp sdk/cmake/GameosSdkPayloads.cmake        $(DIST)/sdk/cmake/GameosSdkPayloads.cmake
 	cp sdk/example/main.c                       $(DIST)/sdk/example/main.c
 	cp sdk/example/CMakeLists.txt               $(DIST)/sdk/example/CMakeLists.txt
 	cp sdk/README.md                            $(DIST)/sdk/README.md

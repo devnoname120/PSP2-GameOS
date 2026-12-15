@@ -13,6 +13,7 @@ Static C/ASM VitaSDK library (`libgameos_sdk.a`, header `gameos_sdk.h`) enabling
 | `GameosLoader` | `0x914F6F80` | `gameosLoaderCheckProfile` | `0x0001214A` | Stock Enso (`ur0:tai/gameos_loader.skprx` >= v1.1) |
 | `GameosLoader` | `0x914F6F80` | `gameosLoaderWriteBootCfg` | `0xD379386F` | Stock Enso (`ur0:tai/gameos_loader.skprx` >= v1.1) |
 | `GameosLoader` | `0x914F6F80` | `gameosLoaderGetRealFwVersion` | `0x0C0EE181` | Stock Enso (`ur0:tai/gameos_loader.skprx` >= v1.2) |
+| `GameosLoader` | `0x914F6F80` | `gameosLoaderGetUnitType` | `0x4D5CFB53` | Stock Enso (`ur0:tai/gameos_loader.skprx` >= v1.2) |
 | `GameosRuntime` | `0x474D5254` | `gameosRuntimeGetVersion` | `0x474D5201` | GameOS (`ur0:gameos/gameos_stubs.skprx`) |
 
 `gameosLoaderCheckProfile` and `gameosLoaderWriteBootCfg` execute `ur0:gameos/` checks and `boot.cfg` writes under kernel thread access level (`0x80`, `KERNEL_PID`), so both `SAFE` and `UNSAFE` homebrew executables can verify payloads and warm-boot into GameOS without extended user filesystem privileges.
@@ -61,6 +62,12 @@ Header: `include/gameos_sdk.h`
 | `GAMEOS_SDK_ERR_CANCELED` | `-8` | User declined or canceled the stock-OS confirmation dialog |
 | `GAMEOS_SDK_ERR_DIALOG_FAILED` | `-9` | Transient `SceGxm` or `SceMsgDialog` initialization failed |
 | `GAMEOS_SDK_ERR_LOADER_OUTDATED` | `-10` | `SAFE` caller requires `gameos_loader.skprx` >= v1.1 for kernel `ur0:` access |
+| `GAMEOS_SDK_ERR_UNSUPPORTED_FW` | `-11` | Real unspoofed Vita firmware is not `3.60` or `3.65` CEX/TOOL |
+| `GAMEOS_SDK_ERR_NO_PAYLOADS` | `-12` | Bundled GameOS payload directory was not found |
+| `GAMEOS_SDK_ERR_NO_PERMISSION` | `-13` | Caller lacks `ur0:` write access (must be built `UNSAFE`) |
+| `GAMEOS_SDK_ERR_INSTALL_IO` | `-14` | I/O error while installing payloads to `ur0:` |
+| `GAMEOS_SDK_ERR_TAIHEN_CONFIG` | `-15` | Failed to inspect, back up, or update active taiHEN `config.txt` |
+| `GAMEOS_SDK_ERR_NO_MEM` | `-16` | Heap allocation failed during installation |
 
 ### Install Status (`GameosSdkInstallStatus`)
 
@@ -86,6 +93,39 @@ Header: `include/gameos_sdk.h`
 - `int gameosSdkBootEx(const GameosSdkBootOptions *opt)`: Full booter entry point. On stock OS (when `GAMEOS_SDK_BOOT_FLAG_NO_DIALOG` is not set), checks `gameosSdkCheckInstallStatus()`, displays a native `SceMsgDialog` directing the user to install via the GameOS app when missing, and displays a Yes/No confirmation dialog (`"Boot GameOS? ... <game> ..."`) before writing `ur0:gameos/boot.cfg` and invoking `gameosLoaderBoot()`. When `opt->present_cb` is `NULL`, initializes and tears down a transient double-buffered `SceGxm` display queue automatically.
 - `int gameosSdkBootPath(const char *self_path, GameosProfile profile)`: Convenience wrapper around `gameosSdkBootEx()` for an explicit SELF path.
 - `int gameosSdkBootSelf(GameosProfile profile)`: Convenience wrapper around `gameosSdkBootEx()` that resolves `ux0:app/<TITLEID>/eboot.bin` and the application's display title from `SceAppMgr`.
+- `int gameosSdkHasBundledPayloads(const char *payload_dir)`: Returns `1` if bundled GameOS installer payloads exist in `payload_dir` (or `"app0:gameos_data"` / `"app0:data"` when `NULL`).
+- `int gameosSdkInspectTaihenConfig(GameosSdkTaihenConfigInfo *out)`: Resolves the active taiHEN config (`ux0:tai/config.txt` when present, otherwise `ur0:tai/config.txt`) and reports whether an uncommented `gameos_loader.skprx` entry already exists under `*KERNEL`.
+- `int gameosSdkConfigureTaihenConfig(GameosSdkTaihenConfigInfo *out_info, char *out_bak_path, size_t out_bak_sz, int *out_already)`: Backs up the user's original active `config.txt` into their taiHEN directory (`config.txt.gameos_bak`, preserving any prior backup) and appends `ur0:tai/gameos_loader.skprx` under `*KERNEL`.
+- `void gameosSdkInstallOptionsInit(GameosSdkInstallOptions *opt)`: Zero-initializes `GameosSdkInstallOptions` and sets `size`.
+- `int gameosSdkInstallEx(const GameosSdkInstallOptions *opt, GameosSdkInstallResult *out_res)`: Opt-in GameOS installer matching the GameOS Manager app's "Install" option without requiring the standalone GameOS Manager VPK. Installs the firmware-matched (`3.60` or `3.65`, CEX or TOOL) payloads to `ur0:gameos/`, installs `ur0:tai/gameos_loader.skprx`, clones and patches `taihen.skprx` for isolated `ur0:gameos/tai.txt`, and (when dialogs are enabled) prompts the user before backing up and editing their active taiHEN `config.txt`. Requires the calling executable to be built `UNSAFE`.
+- `int gameosSdkInstall(const char *payload_dir)`: Convenience wrapper around `gameosSdkInstallEx()`.
+
+## Opt-In Self-Contained Installation
+
+Applications that want users to install GameOS directly from inside the game (without installing the standalone `GameOS.vpk` manager):
+
+1. Build the executable as `UNSAFE` (`vita_create_self(eboot.bin my_app UNSAFE)`).
+2. Extract `data/` from a matching `GameOS.vpk` release and bundle it into your VPK using `cmake/GameosSdkPayloads.cmake` (default VPK prefix: `gameos_data/` -> `app0:gameos_data/`):
+
+```cmake
+include("${GAMEOS_SDK_DIR}/cmake/GameosSdkPayloads.cmake")
+gameos_sdk_collect_vpk_payloads(GAMEOS_VPK_FILES "${PATH_TO_EXTRACTED_DATA}")
+
+vita_create_vpk(MyGame.vpk MYGAME001 eboot.bin
+  VERSION 01.00
+  NAME "My Game"
+  ${GAMEOS_VPK_FILES}
+)
+```
+
+3. Either call `gameosSdkInstallEx()` from your own menu item, or opt into automatic inline installation when booting by setting `GAMEOS_SDK_BOOT_FLAG_ALLOW_INSTALL`:
+
+```c
+GameosSdkBootOptions opt;
+gameosSdkBootOptionsInit(&opt, GAMEOS_PROFILE_DEFAULT);
+opt.flags = GAMEOS_SDK_BOOT_FLAG_ALLOW_INSTALL;
+(void)gameosSdkBootEx(&opt);
+```
 
 ## CMake Integration
 
@@ -104,7 +144,7 @@ set_target_properties(GameOS::sdk PROPERTIES
   IMPORTED_LOCATION "${GAMEOS_SDK_DIR}/lib/libgameos_sdk.a"
   INTERFACE_INCLUDE_DIRECTORIES "${GAMEOS_SDK_DIR}/include"
   INTERFACE_LINK_LIBRARIES
-    "SceAppMgr_stub;SceCommonDialog_stub_weak;SceDisplay_stub;SceGxm_stub;SceIofilemgr_stub;SceKernelThreadMgr_stub;SceSysmem_stub"
+    "SceAppMgr_stub;SceCommonDialog_stub_weak;SceDisplay_stub;SceGxm_stub;SceIofilemgr_stub;SceKernelModulemgr_stub;SceKernelThreadMgr_stub;ScePower_stub;SceSysmem_stub"
 )
 target_link_libraries(my_app GameOS::sdk)
 ```

@@ -6,6 +6,7 @@
  */
 
 #include "../include/gameos_sdk.h"
+#include "gameos_internal.h"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -213,10 +214,15 @@ static const GameosSdkProfileInfo s_profiles[GAMEOS_PROFILE_COUNT] = {
  * Inspects the first 32-bit ARM instruction at a weak syscall stub to test
  * whether SceKernelModulemgr resolved it to `MOVW r12, #syscall_num`.
  */
-static int is_syscall_stub_linked(uintptr_t fn_addr)
+int gameos_sdk_is_stub_linked(uintptr_t fn_addr)
 {
 	const uint32_t *insns = (const uint32_t *)(fn_addr & ~ARM_THUMB_BIT_MASK);
 	return (insns[0] & ARM_MOVW_R12_MASK) == ARM_MOVW_R12_OPCODE;
+}
+
+static int is_syscall_stub_linked(uintptr_t fn_addr)
+{
+	return gameos_sdk_is_stub_linked(fn_addr);
 }
 
 /*
@@ -642,24 +648,24 @@ static int open_msg_dialog(const char *message, SceMsgDialogButtonType button_ty
  * Guarded strictly by gameosSdkIsGameOS() because SceCommonDialog requires
  * stock-OS PAF/Shell IPC and must never be invoked inside GameOS.
  */
-static DialogChoice run_stock_msg_dialog(
+GameosSdkDialogChoice gameos_sdk_run_msg_dialog(
 	const char *message,
 	SceMsgDialogButtonType button_type,
 	GameosSdkDialogPresentFn present_cb,
 	void *present_userdata)
 {
 	if (gameosSdkIsGameOS())
-		return DIALOG_CHOICE_ERROR;
+		return GAMEOS_DIALOG_CHOICE_ERROR;
 
 	DialogGfxCtx gfx;
 	int use_own_gfx = (present_cb == NULL);
 	if (use_own_gfx && dialog_gfx_init(&gfx) != GAMEOS_SDK_OK)
-		return DIALOG_CHOICE_ERROR;
+		return GAMEOS_DIALOG_CHOICE_ERROR;
 
 	if (open_msg_dialog(message, button_type) < SCE_RESULT_OK) {
 		if (use_own_gfx)
 			dialog_gfx_destroy(&gfx);
-		return DIALOG_CHOICE_ERROR;
+		return GAMEOS_DIALOG_CHOICE_ERROR;
 	}
 
 	while (sceMsgDialogGetStatus() != SCE_COMMON_DIALOG_STATUS_FINISHED) {
@@ -678,14 +684,29 @@ static DialogChoice run_stock_msg_dialog(
 		dialog_gfx_destroy(&gfx);
 
 	if (!got_result)
-		return DIALOG_CHOICE_ERROR;
+		return GAMEOS_DIALOG_CHOICE_ERROR;
 
 	int accepted =
 		(result.result == SCE_COMMON_DIALOG_RESULT_OK) &&
 		(button_type == SCE_MSG_DIALOG_BUTTON_TYPE_OK ||
 		 result.buttonId == SCE_MSG_DIALOG_BUTTON_ID_YES);
 
-	return accepted ? DIALOG_CHOICE_ACCEPTED : DIALOG_CHOICE_DECLINED;
+	return accepted ? GAMEOS_DIALOG_CHOICE_ACCEPTED : GAMEOS_DIALOG_CHOICE_DECLINED;
+}
+
+static DialogChoice run_stock_msg_dialog(
+	const char *message,
+	SceMsgDialogButtonType button_type,
+	GameosSdkDialogPresentFn present_cb,
+	void *present_userdata)
+{
+	GameosSdkDialogChoice c = gameos_sdk_run_msg_dialog(
+		message, button_type, present_cb, present_userdata);
+	if (c == GAMEOS_DIALOG_CHOICE_ACCEPTED)
+		return DIALOG_CHOICE_ACCEPTED;
+	if (c == GAMEOS_DIALOG_CHOICE_DECLINED)
+		return DIALOG_CHOICE_DECLINED;
+	return DIALOG_CHOICE_ERROR;
 }
 
 /* ============================================================================
@@ -701,6 +722,7 @@ static int report_install_error(
 	int show_dialogs,
 	const GameosSdkBootOptions *opt)
 {
+	char notice_buf[SCE_MSG_DIALOG_USER_MSG_SIZE];
 	const char *notice = NULL;
 	int err            = GAMEOS_SDK_ERR_NOT_INSTALLED;
 
@@ -719,14 +741,23 @@ static int report_install_error(
 		err = GAMEOS_SDK_ERR_LOADER_OUTDATED;
 		break;
 
-	case GAMEOS_SDK_STATUS_LOADER_INACTIVE:
-		notice =
+	case GAMEOS_SDK_STATUS_LOADER_INACTIVE: {
+		GameosSdkTaihenConfigInfo tcfg;
+		const char *cfg_p = "ur0:tai/config.txt";
+		if (gameosSdkInspectTaihenConfig(&tcfg) == GAMEOS_SDK_OK && tcfg.config_path[0] != '\0')
+			cfg_p = tcfg.config_path;
+
+		snprintf(
+			notice_buf, sizeof(notice_buf),
 			"The GameOS kernel plugin is not active.\n\n"
 			"Please use the GameOS application to install it, ensure "
-			"ur0:tai/gameos_loader.skprx is listed under *KERNEL in "
-			"ur0:tai/config.txt, and restart your system.";
+			"ur0:tai/gameos_loader.skprx is listed under *KERNEL in %s, "
+			"and restart your system.",
+			cfg_p);
+		notice = notice_buf;
 		err = GAMEOS_SDK_ERR_LOADER_INACTIVE;
 		break;
+	}
 
 	case GAMEOS_SDK_STATUS_BAD_PROFILE:
 		err = GAMEOS_SDK_ERR_BAD_PROFILE;
@@ -963,8 +994,101 @@ int gameosSdkBootEx(const GameosSdkBootOptions *opt)
 	int show_dialogs = ((opt->flags & GAMEOS_SDK_BOOT_FLAG_NO_DIALOG) == 0u);
 
 	GameosSdkInstallStatus status = gameosSdkCheckInstallStatus(opt->profile);
-	if (status != GAMEOS_SDK_STATUS_READY)
-		return report_install_error(status, show_dialogs, opt);
+	if (status != GAMEOS_SDK_STATUS_READY) {
+		int allow_install = ((opt->flags & GAMEOS_SDK_BOOT_FLAG_ALLOW_INSTALL) != 0u);
+		if (allow_install && show_dialogs &&
+		    status == GAMEOS_SDK_STATUS_LOADER_INACTIVE) {
+			GameosSdkTaihenConfigInfo tcfg;
+			memset(&tcfg, 0, sizeof(tcfg));
+			int has_cfg = (gameosSdkInspectTaihenConfig(&tcfg) == GAMEOS_SDK_OK);
+			int loader_on_disk = file_exists_user("ur0:tai/gameos_loader.skprx", NULL);
+
+			if (has_cfg && tcfg.has_loader_entry && tcfg.loader_file_exists) {
+				/* Already installed + listed in config.txt + skprx present: no install/edit prompt */
+				char msg[SCE_MSG_DIALOG_USER_MSG_SIZE];
+				snprintf(msg, sizeof(msg),
+				         "The GameOS kernel plugin is installed and listed in %s.\n\n"
+				         "Please restart your system to activate GameOS.",
+				         tcfg.config_path);
+				run_stock_msg_dialog(
+					msg, SCE_MSG_DIALOG_BUTTON_TYPE_OK,
+					opt->present_cb, opt->present_userdata);
+				return GAMEOS_SDK_ERR_LOADER_INACTIVE;
+			}
+
+			if (has_cfg && !tcfg.has_loader_entry && loader_on_disk) {
+				/* Payloads + skprx already on disk; only offer the taiHEN config edit */
+				char ask[SCE_MSG_DIALOG_USER_MSG_SIZE];
+				if (tcfg.exists) {
+					snprintf(ask, sizeof(ask),
+					         "GameOS is installed, but ur0:tai/gameos_loader.skprx is not "
+					         "listed in %s.\n\n"
+					         "Automatically edit %s? A backup of your original config will "
+					         "be saved in %s/.",
+					         tcfg.config_path, tcfg.config_path, tcfg.dir_path);
+				} else {
+					snprintf(ask, sizeof(ask),
+					         "GameOS is installed, but no taiHEN config.txt was found.\n\n"
+					         "Create %s with ur0:tai/gameos_loader.skprx under *KERNEL?",
+					         tcfg.config_path);
+				}
+
+				DialogChoice ch = run_stock_msg_dialog(
+					ask, SCE_MSG_DIALOG_BUTTON_TYPE_YESNO,
+					opt->present_cb, opt->present_userdata);
+				if (ch == DIALOG_CHOICE_ACCEPTED) {
+					char bak[96];
+					int  already = 0;
+					int  er = gameosSdkConfigureTaihenConfig(&tcfg, bak, sizeof(bak), &already);
+					char done[SCE_MSG_DIALOG_USER_MSG_SIZE];
+					if (er == GAMEOS_SDK_OK && bak[0] != '\0') {
+						snprintf(done, sizeof(done),
+						         "Updated %s.\n\nOriginal config backed up to:\n%s\n\n"
+						         "Restart your system to activate GameOS.",
+						         tcfg.config_path, bak);
+					} else if (er == GAMEOS_SDK_OK) {
+						snprintf(done, sizeof(done),
+						         "Updated %s.\n\nRestart your system to activate GameOS.",
+						         tcfg.config_path);
+					} else {
+						snprintf(done, sizeof(done),
+						         "Failed to update %s.\n\nNo changes were made. Please add "
+						         "ur0:tai/gameos_loader.skprx under *KERNEL manually.",
+						         tcfg.config_path);
+					}
+					run_stock_msg_dialog(
+						done, SCE_MSG_DIALOG_BUTTON_TYPE_OK,
+						opt->present_cb, opt->present_userdata);
+				}
+				return GAMEOS_SDK_ERR_LOADER_INACTIVE;
+			}
+		}
+
+		if (allow_install && show_dialogs &&
+		    (status == GAMEOS_SDK_STATUS_NOT_INSTALLED ||
+		     status == GAMEOS_SDK_STATUS_LOADER_OUTDATED ||
+		     status == GAMEOS_SDK_STATUS_LOADER_INACTIVE) &&
+		    gameosSdkHasBundledPayloads(NULL)) {
+			GameosSdkInstallOptions iopt;
+			gameosSdkInstallOptionsInit(&iopt);
+			iopt.flags            = GAMEOS_SDK_INSTALL_FLAG_PROMPT_REBOOT;
+			iopt.present_cb       = opt->present_cb;
+			iopt.present_userdata = opt->present_userdata;
+
+			GameosSdkInstallResult ires;
+			int iret = gameosSdkInstallEx(&iopt, &ires);
+			if (iret != GAMEOS_SDK_OK)
+				return iret;
+
+			status = gameosSdkCheckInstallStatus(opt->profile);
+			if (status != GAMEOS_SDK_STATUS_READY)
+				return (status == GAMEOS_SDK_STATUS_LOADER_INACTIVE)
+					? GAMEOS_SDK_ERR_LOADER_INACTIVE
+					: GAMEOS_SDK_ERR_NOT_INSTALLED;
+		} else {
+			return report_install_error(status, show_dialogs, opt);
+		}
+	}
 
 	char resolved_path[SELF_PATH_MAX];
 	const char *target_path = NULL;
