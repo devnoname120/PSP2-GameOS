@@ -26,11 +26,12 @@ endif()
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -std=gnu11 -Wl,-q -Wall -Wextra -O2 -fno-inline -DGAMEOS_BUILD_FW_${GAMEOS_FW}")
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -nostdlib")
 
-add_executable(gameos gameos.c overlay.c crash.c savestate.c savestate_resume.S)
+add_executable(gameos gameos.c overlay.c crash.c savestate.c savestate_resume.S taihen_weak_stubs.S)
 target_link_libraries(gameos
   ${GAMEOS_BUILD_DIR}/kernel/stubs_${GAMEOS_FW}/stubs/libGameosStubsForKernel_stub.a
   ${STUBS_DIR}/libSceProcessmgrForDriver${STUB_SFX}_stub.a
   ${STUBS_DIR}/libSceModulemgrForKernel${STUB_SFX}_stub.a
+  ${STUBS_DIR}/libSceModulemgrForDriver${STUB_SFX}_stub.a
   ${STUBS_DIR}/libSceSysmemForKernel${STUB_SFX}_stub.a
   ${STUBS_DIR}/libSceSysmemForDriver${STUB_SFX}_stub.a
   ${STUBS_DIR}/libSceCpuForDriver${STUB_SFX}_stub.a
@@ -46,7 +47,6 @@ target_link_libraries(gameos
   ${STUBS_DIR}/libSceTouchForDriver${STUB_SFX}_stub.a
   ${STUBS_DIR}/libSceSysconForDriver${STUB_SFX}_stub.a
   ${STUBS_DIR}/libSceDisplayForDriver${STUB_SFX}_stub.a
-  taihenForKernel_stub
   SceAppMgrForDriver_stub
   SceProcessmgrForDriver_stub
   SceThreadmgrForDriver_stub

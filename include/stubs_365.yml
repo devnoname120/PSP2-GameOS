@@ -18,6 +18,11 @@ modules:
         functions:
           gameosGetModuleList: 0xB72C75A4
           gameosGetModuleInfo: 0xDAA90093
+      SceModulemgrForDriver:
+        kernel: true
+        nid: 0xD4A60A52
+        functions:
+          gameosKernelLoadStartModule: 0x189BFBBB
   SceSysmem:
     nid: 0x00000000
     libraries:

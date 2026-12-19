@@ -46,7 +46,6 @@ load    ur0:gameos/kd/net_ps_stub.skprx
 load    ur0:gameos/kd/sysmodule_net.skprx
 load    ur0:gameos/kd/vshbridge.skprx
 
-- load  ur0:gameos/taihen.skprx
 - load  ur0:gameos/gameos.skprx
 
 endif

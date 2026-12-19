@@ -65,8 +65,13 @@ enum {
 
 	SELF_ATTR_FSELF       = 0x80,
 	SELF_OFF_FILE_SIZE    = 0x20,
+	SELF_OFF_ELF          = 0x40,
 	SELF_OFF_PHDR         = 0x48,
 	SELF_OFF_SEC          = 0x58,
+	ELF_OFF_PHNUM         = 0x2C,
+	ELF_MAX_SEGS          = 8,
+	PT_LOAD               = 1,
+	PHDR_OFF_TYPE         = 0x00,
 	PHDR_OFF_FILESZ       = 0x10,
 	PHDR_ENTRY_SIZE       = 0x20,
 	SEC_OFF_OFFSET        = 0x00,
@@ -530,82 +535,99 @@ static int write_text_file(const char *path, const char *text)
 	return (w < 0) ? w : SYNC_ERR_IO;
 }
 
-static int contains_ascii_ci(const char *haystack, const char *needle)
+static int slice_contains_ascii_ci(const char *start, const char *end, const char *needle)
 {
-	if (!haystack || !needle || !needle[0])
+	size_t nlen = sce_paf_strlen(needle);
+	if (!start || !end || nlen == 0u || (size_t)(end - start) < nlen)
 		return 0;
 
-	for (const char *h = haystack; *h; h++) {
-		const char *a = h;
-		const char *b = needle;
-
-		while (*a && *b) {
-			char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a + ('a' - 'A')) : *a;
-			char cb = (*b >= 'A' && *b <= 'Z') ? (char)(*b + ('a' - 'A')) : *b;
+	for (const char *h = start; h <= end - nlen; h++) {
+		size_t i = 0;
+		while (i < nlen) {
+			char ca = (h[i] >= 'A' && h[i] <= 'Z') ? (char)(h[i] + ('a' - 'A')) : h[i];
+			char cb = (needle[i] >= 'A' && needle[i] <= 'Z') ? (char)(needle[i] + ('a' - 'A')) : needle[i];
 			if (ca != cb)
 				break;
-			a++;
-			b++;
+			i++;
 		}
-
-		if (*b == '\0')
+		if (i == nlen)
 			return 1;
 	}
 
 	return 0;
 }
 
-static void append_kernel_plugin_if_missing(
-	const char *plugin_path,
-	const char *match_name)
+/* Comment out redundant built-in plugins (CapUnlocker, fd_fix) on upgrade */
+static void sanitize_existing_gameos_tai_config(void)
 {
-	SceIoStat st;
-	if (sceIoGetstat(plugin_path, &st) < 0)
-		return;
-
 	char existing[2048];
 	int len = read_small_text(UR0_DIR "/tai.txt", existing, sizeof(existing));
-	if (len <= 0 || contains_ascii_ci(existing, match_name))
+	if (len <= 0)
 		return;
 
-	const char *ksec = sce_paf_strstr(existing, "*KERNEL");
-	if (!ksec)
+	char   out[2048];
+	size_t out_pos = 0;
+	int    changed = 0;
+	size_t pos     = 0;
+
+	while (pos < (size_t)len) {
+		size_t ls = pos;
+		size_t le = pos;
+		while (le < (size_t)len && existing[le] != '\n')
+			le++;
+		size_t next = (le < (size_t)len && existing[le] == '\n') ? (le + 1u) : le;
+
+		const char *p = existing + ls;
+		const char *e = existing + le;
+		if (e > p && e[-1] == '\r')
+			e--;
+		while (p < e && (*p == ' ' || *p == '\t'))
+			p++;
+
+		int comment_out = 0;
+		if (p < e && *p != '#' && *p != '*') {
+			if (slice_contains_ascii_ci(p, e, "capunlocker.skprx") ||
+			    slice_contains_ascii_ci(p, e, "fd_fix.skprx"))
+				comment_out = 1;
+		}
+
+		size_t line_len = next - ls;
+		if (comment_out) {
+			if (out_pos + 2u + line_len + 1u > sizeof(out))
+				return;
+			out[out_pos++] = '#';
+			out[out_pos++] = ' ';
+			changed = 1;
+		} else if (out_pos + line_len + 1u > sizeof(out)) {
+			return;
+		}
+
+		sce_paf_memcpy(out + out_pos, existing + ls, line_len);
+		out_pos += line_len;
+		pos      = next;
+	}
+
+	if (!changed)
 		return;
 
-	const char *eol = ksec;
-	while (*eol && *eol != '\n')
-		eol++;
-	if (*eol == '\n')
-		eol++;
-
-	size_t head_len = (size_t)(eol - existing);
-	size_t tail_len = (size_t)len - head_len;
-	size_t add_len  = sce_paf_strlen(plugin_path) + 1u;
-
-	char updated[2048];
-	if (head_len + add_len + tail_len + 1u > sizeof(updated))
-		return;
-
-	sce_paf_memcpy(updated, existing, head_len);
-	sce_paf_memcpy(updated + head_len, plugin_path, add_len - 1u);
-	updated[head_len + add_len - 1u] = '\n';
-	sce_paf_memcpy(updated + head_len + add_len, eol, tail_len);
-	updated[head_len + add_len + tail_len] = '\0';
-
-	write_text_file(UR0_DIR "/tai.txt", updated);
+	out[out_pos] = '\0';
+	write_text_file(UR0_DIR "/tai.txt", out);
 }
 
 static void ensure_gameos_tai_config(void)
 {
+	/*
+	 * GameOS natively unlocks CPU3 + thread attributes in threadmgr.skprx and
+	 * preserves open FDs across suspend/resume in iofilemgr.skprx, so only
+	 * kubridge.skprx is auto-inherited into ur0:gameos/tai.txt.
+	 */
 	static const char *const default_plugins[] = {
 		"ur0:tai/kubridge.skprx",
-		"ur0:tai/fd_fix.skprx",
-		"ur0:tai/CapUnlocker.skprx",
 	};
 
 	SceIoStat st;
 	if (sceIoGetstat(UR0_DIR "/tai.txt", &st) >= 0) {
-		append_kernel_plugin_if_missing("ur0:tai/CapUnlocker.skprx", "capunlocker.skprx");
+		sanitize_existing_gameos_tai_config();
 		return;
 	}
 
@@ -627,77 +649,40 @@ static void ensure_gameos_tai_config(void)
 	write_text_file(UR0_DIR "/tai.txt", cfg);
 }
 
-static int patch_taihen_seg0(
-	uint8_t *buf,
-	uint32_t orig_sz,
-	uint64_t sec_off,
-	uint8_t *seg0,
-	uint32_t p_filesz,
-	uint64_t s0_off,
-	uint64_t s0_sz,
-	uint64_t s0_comp,
-	int *patched_out)
+static int rewrite_taihen_config_paths(uint8_t *seg, uint32_t seg_sz)
 {
-	if (s0_comp == SELF_COMP_ZLIB) {
-		int32_t inflated = paf::compress::Decompress(
-			seg0, (size_t)p_filesz,
-			buf + (uint32_t)s0_off, (size_t)s0_sz,
-			paf::compress::DecompressType_Zlib);
-		if (inflated != (int32_t)p_filesz)
-			return TAIHEN_ERR_DECOMPRESS;
-	} else if (s0_comp == SELF_COMP_NONE && s0_sz == p_filesz) {
-		sce_paf_memcpy(seg0, buf + (uint32_t)s0_off, p_filesz);
-	} else {
-		return TAIHEN_ERR_BAD_COMP;
-	}
-
-	static const char old_ux0[] = "ux0:tai/config.txt";
-	static const char old_ur0[] = "ur0:tai/config.txt";
+	static const char *const old_cfgs[] = {
+		"ux0:tai/config.txt",
+		"ur0:tai/config.txt",
+		"vs0:tai/config.txt",
+		"sd0:tai/config.txt",
+		"imc0:tai/config.txt",
+		"uma0:tai/config.txt",
+		"xmc0:tai/config.txt",
+		"ux0:/tai/config.txt",
+		"ur0:/tai/config.txt",
+	};
 	static const char new_cfg[] = "ur0:gameos/tai.txt";
-	const size_t slen = sizeof(new_cfg);
+	const size_t new_len = sizeof(new_cfg);
 	int hits = 0;
 
-	if (p_filesz >= slen) {
-		for (uint32_t i = 0; i <= p_filesz - (uint32_t)slen; i++) {
-			if (sce_paf_memcmp(seg0 + i, old_ux0, slen) != 0 &&
-			    sce_paf_memcmp(seg0 + i, old_ur0, slen) != 0)
+	for (size_t k = 0; k < sizeof(old_cfgs) / sizeof(old_cfgs[0]); k++) {
+		size_t olen = sce_paf_strlen(old_cfgs[k]) + 1u;
+		if (olen < new_len || seg_sz < olen)
+			continue;
+
+		for (uint32_t i = 0; i <= seg_sz - (uint32_t)olen; i++) {
+			if (sce_paf_memcmp(seg + i, old_cfgs[k], olen) != 0)
 				continue;
 
-			sce_paf_memcpy(seg0 + i, new_cfg, slen);
+			sce_paf_memcpy(seg + i, new_cfg, new_len);
+			if (olen > new_len)
+				sce_paf_memset(seg + i + new_len, 0, olen - new_len);
 			hits++;
 		}
 	}
 
-	if (hits < 1)
-		return TAIHEN_ERR_NO_PATTERN;
-
-	uint32_t new_off   = (orig_sz + TAIHEN_ALIGN_MASK) & ~TAIHEN_ALIGN_MASK;
-	uint32_t new_total = new_off + p_filesz;
-	uint32_t pad_len   = new_off - orig_sz;
-	uint8_t  pad[16];
-	sce_paf_memset(pad, 0, sizeof(pad));
-
-	wr64(buf + SELF_OFF_FILE_SIZE,                 (uint64_t)new_total);
-	wr64(buf + (uint32_t)sec_off + SEC_OFF_OFFSET, (uint64_t)new_off);
-	wr64(buf + (uint32_t)sec_off + SEC_OFF_SIZE,   (uint64_t)p_filesz);
-	wr64(buf + (uint32_t)sec_off + SEC_OFF_COMP,   (uint64_t)SELF_COMP_NONE);
-
-	SceUID out = sceIoOpen(
-		UR0_DIR "/taihen.skprx", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-	if (out < 0)
-		return out;
-
-	int ok = (sceIoWrite(out, buf, orig_sz) == (int)orig_sz) &&
-	         (pad_len == 0 || sceIoWrite(out, pad, pad_len) == (int)pad_len) &&
-	         (sceIoWrite(out, seg0, p_filesz) == (int)p_filesz);
-	sceIoClose(out);
-
-	if (!ok)
-		return TAIHEN_ERR_WRITE;
-
-	*patched_out = hits;
-	ensure_gameos_tai_config();
-	return TAIHEN_OK;
+	return hits;
 }
 
 static int patch_taihen_image(
@@ -718,42 +703,183 @@ static int patch_taihen_image(
 	if (sce_paf_memcmp(buf, "SCE\0", 4) != 0 || (buf[8] & SELF_ATTR_FSELF) == 0)
 		return TAIHEN_ERR_NOT_FSELF;
 
+	uint64_t elf_off  = rd64(buf + SELF_OFF_ELF);
 	uint64_t phdr_off = rd64(buf + SELF_OFF_PHDR);
 	uint64_t sec_off  = rd64(buf + SELF_OFF_SEC);
-	if (phdr_off + PHDR_ENTRY_SIZE > orig_sz || sec_off + SEC_ENTRY_SIZE > orig_sz)
+	if (elf_off + ELF_OFF_PHNUM + 2u > orig_sz)
 		return TAIHEN_ERR_BAD_HEADER;
 
-	uint32_t p_filesz = rd32(buf + (uint32_t)phdr_off + PHDR_OFF_FILESZ);
-	uint64_t s0_off   = rd64(buf + (uint32_t)sec_off  + SEC_OFF_OFFSET);
-	uint64_t s0_sz    = rd64(buf + (uint32_t)sec_off  + SEC_OFF_SIZE);
-	uint64_t s0_comp  = rd64(buf + (uint32_t)sec_off  + SEC_OFF_COMP);
-	if (p_filesz == 0 || p_filesz > TAIHEN_MAX_SEG0_SIZE || s0_off + s0_sz > orig_sz)
-		return TAIHEN_ERR_BAD_SEG;
+	uint16_t phnum = rd16(buf + (uint32_t)elf_off + ELF_OFF_PHNUM);
+	if (phnum == 0u)
+		phnum = 1u;
+	if (phnum > ELF_MAX_SEGS)
+		phnum = ELF_MAX_SEGS;
 
-	uint8_t *seg0 = (uint8_t *)sce_paf_malloc(p_filesz);
-	if (!seg0)
-		return TAIHEN_ERR_SEG_ALLOC;
+	if (phdr_off + (uint64_t)phnum * PHDR_ENTRY_SIZE > orig_sz ||
+	    sec_off  + (uint64_t)phnum * SEC_ENTRY_SIZE  > orig_sz)
+		return TAIHEN_ERR_BAD_HEADER;
 
-	int ret = patch_taihen_seg0(
-		buf, orig_sz, sec_off, seg0, p_filesz, s0_off, s0_sz, s0_comp, patched_out);
-	sce_paf_free(seg0);
+	uint8_t *patched_segs[ELF_MAX_SEGS];
+	uint32_t patched_lens[ELF_MAX_SEGS];
+	uint32_t patched_offs[ELF_MAX_SEGS];
+	sce_paf_memset(patched_segs, 0, sizeof(patched_segs));
+	sce_paf_memset(patched_lens, 0, sizeof(patched_lens));
+	sce_paf_memset(patched_offs, 0, sizeof(patched_offs));
+
+	int      total_hits = 0;
+	int      ret        = TAIHEN_OK;
+	uint32_t cur_total  = orig_sz;
+	SceUID   out        = -1;
+	int      ok         = 0;
+	uint32_t written    = 0;
+	uint8_t  pad[16];
+	sce_paf_memset(pad, 0, sizeof(pad));
+
+	for (uint16_t idx = 0; idx < phnum; idx++) {
+		uint32_t po = (uint32_t)phdr_off + (uint32_t)idx * PHDR_ENTRY_SIZE;
+		uint32_t so = (uint32_t)sec_off  + (uint32_t)idx * SEC_ENTRY_SIZE;
+
+		uint32_t p_type   = rd32(buf + po + PHDR_OFF_TYPE);
+		uint32_t p_filesz = rd32(buf + po + PHDR_OFF_FILESZ);
+		uint64_t s_off    = rd64(buf + so + SEC_OFF_OFFSET);
+		uint64_t s_sz     = rd64(buf + so + SEC_OFF_SIZE);
+		uint64_t s_comp   = rd64(buf + so + SEC_OFF_COMP);
+
+		if (p_type != PT_LOAD || p_filesz == 0u)
+			continue;
+		if (p_filesz > TAIHEN_MAX_SEG0_SIZE || s_off + s_sz > orig_sz) {
+			if (idx == 0u) {
+				ret = TAIHEN_ERR_BAD_SEG;
+				goto cleanup;
+			}
+			continue;
+		}
+
+		uint8_t *seg = (uint8_t *)sce_paf_malloc(p_filesz);
+		if (!seg) {
+			ret = TAIHEN_ERR_SEG_ALLOC;
+			goto cleanup;
+		}
+
+		if (s_comp == SELF_COMP_ZLIB) {
+			int32_t inflated = paf::compress::Decompress(
+				seg, (size_t)p_filesz,
+				buf + (uint32_t)s_off, (size_t)s_sz,
+				paf::compress::DecompressType_Zlib);
+			if (inflated != (int32_t)p_filesz) {
+				sce_paf_free(seg);
+				if (idx == 0u) {
+					ret = TAIHEN_ERR_DECOMPRESS;
+					goto cleanup;
+				}
+				continue;
+			}
+		} else if (s_comp == SELF_COMP_NONE && s_sz == p_filesz) {
+			sce_paf_memcpy(seg, buf + (uint32_t)s_off, p_filesz);
+		} else {
+			sce_paf_free(seg);
+			if (idx == 0u) {
+				ret = TAIHEN_ERR_BAD_COMP;
+				goto cleanup;
+			}
+			continue;
+		}
+
+		int hits = rewrite_taihen_config_paths(seg, p_filesz);
+		if (hits > 0) {
+			uint32_t new_off = (cur_total + TAIHEN_ALIGN_MASK) & ~TAIHEN_ALIGN_MASK;
+			patched_segs[idx] = seg;
+			patched_lens[idx] = p_filesz;
+			patched_offs[idx] = new_off;
+			cur_total         = new_off + p_filesz;
+			total_hits       += hits;
+
+			wr64(buf + so + SEC_OFF_OFFSET, (uint64_t)new_off);
+			wr64(buf + so + SEC_OFF_SIZE,   (uint64_t)p_filesz);
+			wr64(buf + so + SEC_OFF_COMP,   (uint64_t)SELF_COMP_NONE);
+		} else {
+			sce_paf_free(seg);
+		}
+	}
+
+	if (total_hits < 1) {
+		ret = TAIHEN_ERR_NO_PATTERN;
+		goto cleanup;
+	}
+
+	wr64(buf + SELF_OFF_FILE_SIZE, (uint64_t)cur_total);
+
+	out = sceIoOpen(
+		UR0_DIR "/taihen.skprx", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+	if (out < 0) {
+		ret = out;
+		goto cleanup;
+	}
+
+	ok      = (sceIoWrite(out, buf, orig_sz) == (int)orig_sz);
+	written = orig_sz;
+
+	for (uint16_t idx = 0; ok && idx < phnum; idx++) {
+		if (!patched_segs[idx])
+			continue;
+		uint32_t pad_len = patched_offs[idx] - written;
+		if (pad_len > 0u) {
+			ok = (sceIoWrite(out, pad, pad_len) == (int)pad_len);
+			written += pad_len;
+		}
+		if (ok) {
+			ok = (sceIoWrite(out, patched_segs[idx], patched_lens[idx]) == (int)patched_lens[idx]);
+			written += patched_lens[idx];
+		}
+	}
+
+	sceIoClose(out);
+
+	if (!ok) {
+		sceIoRemove(UR0_DIR "/taihen.skprx");
+		ret = TAIHEN_ERR_WRITE;
+		goto cleanup;
+	}
+
+	*patched_out = total_hits;
+	ensure_gameos_tai_config();
+
+cleanup:
+	for (uint16_t idx = 0; idx < ELF_MAX_SEGS; idx++) {
+		if (patched_segs[idx])
+			sce_paf_free(patched_segs[idx]);
+	}
 	return ret;
 }
 
-/* clone taihen.skprx (ur0:tai first, ux0:tai fallback) and rewrite its config path */
+/* clone taihen.skprx (ur0 -> ux0 -> vs0 -> os0) and rewrite all config.txt paths */
 static int prepare_gameos_taihen(int *patched_out)
 {
+	static const char *const candidates[] = {
+		"ur0:tai/taihen.skprx",
+		"ux0:tai/taihen.skprx",
+		"vs0:tai/taihen.skprx",
+		"os0:tai/taihen.skprx",
+	};
+
 	*patched_out = 0;
 
-	const char *taihen_src = "ur0:tai/taihen.skprx";
-	SceIoStat st;
-	if (sceIoGetstat(taihen_src, &st) < 0) {
-		taihen_src = "ux0:tai/taihen.skprx";
-		if (sceIoGetstat(taihen_src, &st) < 0)
-			return TAIHEN_ERR_STAT;
+	const char *taihen_src = NULL;
+	SceIoStat   st;
+	for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
+		if (sceIoGetstat(candidates[i], &st) >= 0) {
+			taihen_src = candidates[i];
+			break;
+		}
 	}
-	if (st.st_size < TAIHEN_MIN_SIZE || st.st_size > TAIHEN_MAX_SIZE)
+	if (!taihen_src) {
+		sceIoRemove(UR0_DIR "/taihen.skprx");
+		return TAIHEN_ERR_STAT;
+	}
+	if (st.st_size < TAIHEN_MIN_SIZE || st.st_size > TAIHEN_MAX_SIZE) {
+		sceIoRemove(UR0_DIR "/taihen.skprx");
 		return TAIHEN_ERR_BAD_SIZE;
+	}
 
 	uint32_t orig_sz = (uint32_t)st.st_size;
 	uint8_t *buf     = (uint8_t *)sce_paf_malloc(orig_sz);
@@ -762,6 +888,8 @@ static int prepare_gameos_taihen(int *patched_out)
 
 	int ret = patch_taihen_image(taihen_src, buf, orig_sz, patched_out);
 	sce_paf_free(buf);
+	if (ret < 0)
+		sceIoRemove(UR0_DIR "/taihen.skprx");
 	return ret;
 }
 

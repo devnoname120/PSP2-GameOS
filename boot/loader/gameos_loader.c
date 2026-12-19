@@ -30,7 +30,7 @@
 extern int ksceKernelGetModuleInfoByAddr(uintptr_t addr, SceKernelModuleInfo *info);
 extern int ksceKernelUnregisterSysEventHandler(SceUID uid);
 
-#define GAMEOS_LOADER_VERSION			0x00010600u
+#define GAMEOS_LOADER_VERSION			0x00010700u
 
 /* kernel thread access level & FATFS class modes */
 #define KERNEL_ACCESS_LEVEL				0x80
@@ -46,6 +46,8 @@ extern int ksceKernelUnregisterSysEventHandler(SceUID uid);
 #define ERRNO_ENOENT					((int)0x80010002u)
 #define ERRNO_EEXIST					((int)0x80010011u)
 #define RESTORE_DIAG_LOG_PATH			"ur0:gameos/restore.log"
+#define LOADER_DIAG_LOG_PATH			"ur0:gameos/loader_log.txt"
+#define GAMEOS_TAIHEN_MOD_PATH			"ur0:gameos/taihen.skprx"
 
 /* SceSysmem module fingerprints for unspoofable CEX identification */
 #define SYSMEM_NID_360_CEX				0x3380B323u
@@ -80,7 +82,9 @@ extern int ksceKernelUnregisterSysEventHandler(SceUID uid);
 #define L1_TABLE_SIZE					0x00004000u
 #define TRAMPOLINE_MAX_SIZE				0x00004000u
 #define SKBL_SUSPEND_MIN_PA				0x40200000u
-#define SKBL_SUSPEND_MAX_PA				0x50000000u
+#define SKBL_SUSPEND_MAX_PA				0x5FE00000u
+#define NSKBL_DST_WIN_START				0x51000000u
+#define NSKBL_DST_WIN_END				0x52000000u
 
 /* L1 section indices and physical addresses */
 #define PA_COMPAT_0						0x1C000000u
@@ -114,10 +118,12 @@ extern int ksceKernelUnregisterSysEventHandler(SceUID uid);
 #define KBL_OFF_BOOT_TYPE_IND1			0x6Cu
 #define KBL_OFF_POWEROFF_FACTOR			0xC0u
 #define KBL_OFF_WAKEUP_FACTOR			0xC4u
+#define KBL_OFF_USB_INFO				0xC8u
+#define KBL_OFF_HOLD_CTRL				0xCCu
 #define KBL_OFF_SUSPENDINFO_ADR			0xD0u
 #define KBL_OFF_HARDWARE_INFO			0xD4u
 #define KBL_OFF_MAGIC					0xFCu
-#define KBL_BOOT_TYPE_RESUME			0x00020000u
+#define KBL_BOOT_TYPE_CLEAR_MASK		0x000F004Du
 #define KBL_WAKEUP_NORMAL_POWERON		4u
 #define KBL_MAGIC						0xCBAC03AAu
 
@@ -410,9 +416,11 @@ static int stage_kbl_param(uint8_t *dst)
 
 	memcpy(dst, live_kbl, KBL_PARAM_SIZE);
 
-	*(uint32_t *)(dst + KBL_OFF_BOOT_TYPE_IND1) &= ~KBL_BOOT_TYPE_RESUME;
+	*(uint32_t *)(dst + KBL_OFF_BOOT_TYPE_IND1) &= ~KBL_BOOT_TYPE_CLEAR_MASK;
 	*(uint32_t *)(dst + KBL_OFF_POWEROFF_FACTOR) = 0u;
 	*(uint32_t *)(dst + KBL_OFF_WAKEUP_FACTOR)   = KBL_WAKEUP_NORMAL_POWERON;
+	*(uint32_t *)(dst + KBL_OFF_USB_INFO)        = 0u;
+	*(uint32_t *)(dst + KBL_OFF_HOLD_CTRL)       = 0u;
 	*(uint32_t *)(dst + KBL_OFF_SUSPENDINFO_ADR) = 0u;
 	*(uint32_t *)(dst + KBL_OFF_MAGIC)           = KBL_MAGIC;
 
@@ -493,8 +501,59 @@ static void remap_boot_paths_for_tool(GameosBootRequest *req)
 	}
 }
 
-static int stage_boot_payload(const GameosBootRequest *req, uintptr_t *out_monitor_pa)
+typedef struct LoaderBootDiag {
+	uintptr_t stage_pa;
+	uint32_t  nsbl_size;
+	uint32_t  bundle_size;
+	int       taihen_exists;
+} LoaderBootDiag;
+
+static void write_loader_diag_log(
+	const GameosBootRequest *req,
+	const LoaderBootDiag    *diag,
+	int                      stage_ret)
 {
+	char buf[512];
+	int n = snprintf(
+		buf, sizeof(buf),
+		"loader=0x%08x fw=0x%08x tool=%d hook=0x%08x\n"
+		"stage_ret=%d stage_pa=0x%08x nsbl_sz=%u bundle_sz=%u taihen=%d\n"
+		"nsbl=%s\nbundle=%s\n",
+		(unsigned)GAMEOS_LOADER_VERSION,
+		(unsigned)detect_real_fw_kernel(),
+		ksceSblAimgrIsTool() ? 1 : 0,
+		(unsigned)g_hook_uid,
+		stage_ret,
+		(unsigned)(diag ? diag->stage_pa : 0u),
+		(unsigned)(diag ? diag->nsbl_size : 0u),
+		(unsigned)(diag ? diag->bundle_size : 0u),
+		diag ? diag->taihen_exists : 0,
+		req ? req->nsbl_path : "",
+		req ? req->bundle_path : "");
+	if (n <= 0)
+		return;
+	if (n >= (int)sizeof(buf))
+		n = (int)sizeof(buf) - 1;
+
+	SceUID fd = ksceIoOpen(
+		LOADER_DIAG_LOG_PATH,
+		SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC,
+		BOOT_CFG_OPEN_MODE);
+	if (fd >= 0) {
+		(void)ksceIoWrite(fd, buf, (SceSize)n);
+		ksceIoClose(fd);
+		ksceIoSync("ur0:", 0);
+	}
+}
+
+static int stage_boot_payload(
+	const GameosBootRequest *req,
+	uintptr_t *out_monitor_pa,
+	LoaderBootDiag *out_diag)
+{
+	if (out_diag)
+		memset(out_diag, 0, sizeof(*out_diag));
+
 	if (trampoline_bin_len > TRAMPOLINE_MAX_SIZE)
 		return GAMEOS_ERR_TRAMPOLINE_SIZE;
 
@@ -513,6 +572,13 @@ static int stage_boot_payload(const GameosBootRequest *req, uintptr_t *out_monit
 		SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_ROOT_PHYCONT_NC_RW,
 		STAGE_ALLOC_SIZE,
 		NULL);
+	if (g_stage_uid < 0) {
+		g_stage_uid = ksceKernelAllocMemBlock(
+			"GameosStageBuf",
+			SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_ROOT_PHYCONT_RW,
+			STAGE_ALLOC_SIZE,
+			NULL);
+	}
 	if (g_stage_uid < 0)
 		return g_stage_uid;
 
@@ -531,7 +597,9 @@ static int stage_boot_payload(const GameosBootRequest *req, uintptr_t *out_monit
 	uintptr_t stage_pa = (raw_pa + ALIGN_1M_MASK) & ~ALIGN_1M_MASK;
 	uint8_t *stage_va  = (uint8_t *)raw_va + (stage_pa - raw_pa);
 
-	if (stage_pa < SKBL_SUSPEND_MIN_PA || stage_pa >= SKBL_SUSPEND_MAX_PA) {
+	if (stage_pa < SKBL_SUSPEND_MIN_PA ||
+	    stage_pa >= SKBL_SUSPEND_MAX_PA ||
+	    (stage_pa >= NSKBL_DST_WIN_START && stage_pa < NSKBL_DST_WIN_END)) {
 		ret = GAMEOS_ERR_STAGE_RANGE;
 		goto fail;
 	}
@@ -576,6 +644,13 @@ static int stage_boot_payload(const GameosBootRequest *req, uintptr_t *out_monit
 
 	ksceKernelDcacheCleanInvalidateRange(stage_va, GAMEOS_BOOT_BUF_SIZE);
 	__asm__ volatile("dsb sy" ::: "memory");
+
+	if (out_diag) {
+		out_diag->stage_pa      = stage_pa;
+		out_diag->nsbl_size     = nsbl_size;
+		out_diag->bundle_size   = bundle_size;
+		out_diag->taihen_exists = kernel_file_exists(GAMEOS_TAIHEN_MOD_PATH);
+	}
 
 	*out_monitor_pa = stage_pa + GAMEOS_OFF_MONITOR_STATE;
 	return GAMEOS_OK;
@@ -827,8 +902,10 @@ int gameosLoaderBoot(const GameosBootRequest *user_req)
 
 	ensure_dfmgr_hook();
 
-	uintptr_t monitor_pa = 0;
-	ret = stage_boot_payload(&req, &monitor_pa);
+	uintptr_t      monitor_pa = 0;
+	LoaderBootDiag diag;
+	ret = stage_boot_payload(&req, &monitor_pa, &diag);
+	write_loader_diag_log(&req, &diag, ret);
 
 	ksceKernelSetProcessIdToTLS(prev_pid);
 	ksceKernelSetPermission(prev_perm);
@@ -915,6 +992,13 @@ static int stage_load_state_payload(
 		SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_ROOT_PHYCONT_NC_RW,
 		STAGE_ALLOC_SIZE,
 		NULL);
+	if (g_stage_uid < 0) {
+		g_stage_uid = ksceKernelAllocMemBlock(
+			"GameosLoadStage",
+			SCE_KERNEL_MEMBLOCK_TYPE_KERNEL_ROOT_PHYCONT_RW,
+			STAGE_ALLOC_SIZE,
+			NULL);
+	}
 	if (g_stage_uid < 0)
 		return g_stage_uid;
 

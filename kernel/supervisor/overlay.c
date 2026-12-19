@@ -17,6 +17,7 @@
 #include "../../include/gameos_365_api.h"
 #include "font_ter_u14b.h"
 #include "overlay.h"
+#include "taihen_weak.h"
 
 enum {
 	OVERLAY_OK           =  0,
@@ -2114,13 +2115,17 @@ int gameos_overlay_start(int is_12h_clock, GameosOverlayLog *out_log)
 	g_last_fb_valid   = 0;
 	g_running         = 1;
 
-	g_disp_hook = taiHookFunctionExportForKernel(
-		KERNEL_PID,
-		&g_disp_hook_ref,
-		"SceDisplay",
-		NID_LIB_DISPLAY_DRIVER,
-		NID_DISPLAY_SET_FB_INT,
-		display_set_fb_hook);
+	if (gameos_taihen_is_linked()) {
+		g_disp_hook = taiHookFunctionExportForKernel(
+			KERNEL_PID,
+			&g_disp_hook_ref,
+			"SceDisplay",
+			NID_LIB_DISPLAY_DRIVER,
+			NID_DISPLAY_SET_FB_INT,
+			display_set_fb_hook);
+	} else {
+		g_disp_hook = INVALID_UID;
+	}
 	lg.display_hook_uid = g_disp_hook;
 
 	g_thread_uid = ksceKernelCreateThread(
@@ -2217,7 +2222,7 @@ void gameos_overlay_stop(void)
 		g_thread_uid = INVALID_UID;
 	}
 
-	if (g_disp_hook >= 0) {
+	if (g_disp_hook >= 0 && gameos_taihen_is_linked()) {
 		taiHookReleaseForKernel(g_disp_hook, g_disp_hook_ref);
 		g_disp_hook     = INVALID_UID;
 		g_disp_hook_ref = 0;

@@ -316,10 +316,11 @@ On non-networking profiles (`config/psp2config.txt`), `kernel/net_ps_stub/net_ps
 
 ### 5.3 Isolated taiHEN
 
-During installation, `apps/manager/payload_sync.cpp` clones `ur0:tai/taihen.skprx` to `ur0:gameos/taihen.skprx`:
-1. Parses the fSELF program/section headers (`0x48`, `0x58`) and inflates segment 0 via `paf::compress::Decompress` (`DecompressType_Zlib`) if compressed.
-2. Replaces literal `"ux0:tai/config.txt\0"` and `"ur0:tai/config.txt\0"` occurrences in segment 0 with `"ur0:gameos/tai.txt\0"` (identical 19-byte length).
-3. Appends the uncompressed patched segment 0 on a 16-byte boundary, updates SELF file size (`+0x20`) and segment descriptor (`comp = 1`), and populates `ur0:gameos/tai.txt` under `*KERNEL` with `kubridge.skprx`, `fd_fix.skprx`, and `CapUnlocker.skprx` when present in `ur0:tai/` (on upgrade, inserts `CapUnlocker.skprx` under `*KERNEL` if present and not already referenced).
+During installation, `apps/manager/payload_sync.cpp` and `sdk/src/gameos_install.c` search `ur0:tai/`, `ux0:tai/`, `vs0:tai/`, and `os0:tai/` for `taihen.skprx` and clone it to `ur0:gameos/taihen.skprx`:
+1. Parses the fSELF program/section headers (`0x40`, `0x48`, `0x58`) and scans every `PT_LOAD` segment (inflating zlib-compressed segments).
+2. Replaces all `<dev>:tai/config.txt` / `<dev>:/tai/config.txt` occurrences (`ux0:`, `ur0:`, `vs0:`, `sd0:`, `imc0:`, `uma0:`, `xmc0:`) with `"ur0:gameos/tai.txt\0"` (NUL-padding longer paths) so no `taihen.skprx` fork can load the user's stock `config.txt` inside GameOS.
+3. Appends patched segments uncompressed on 16-byte boundaries, updates the SELF file size (`+0x20`) and segment descriptors (`comp = 1`), and populates `ur0:gameos/tai.txt` under `*KERNEL` with `kubridge.skprx` when present in `ur0:tai/` (on upgrade, comments out redundant `CapUnlocker.skprx` and `fd_fix.skprx` lines since both are built into GameOS natively).
+4. `gameos.skprx` imports `taihenForKernel` weakly (`IMPORT_ATTR_WEAK`) and loads `ur0:gameos/taihen.skprx` dynamically in `gameos_main_thread()` **after** arming the `L + PS + SELECT` escape hatch and flushing the initial `ur0:gameos/gameos_log.txt` boot log, so a missing or failing `taihen.skprx` can never prevent `gameos.skprx` from booting.
 
 ---
 

@@ -25,9 +25,12 @@
 #include "crash.h"
 #include "overlay.h"
 #include "savestate.h"
+#include "taihen_weak.h"
 
 #define DEFAULT_TARGET_APP		"ux0:app/GMOS00000/memtest.self"
 #define BOOT_CFG_PATH			"ur0:gameos/boot.cfg"
+#define TAIHEN_MOD_PATH			"ur0:gameos/taihen.skprx"
+#define TAIHEN_CFG_PATH			"ur0:gameos/tai.txt"
 #define UR0_LOG_PATH			"ur0:gameos/gameos_log.txt"
 #define UX0_LOG_PATH			"ux0:data/gameos_log.txt"
 
@@ -1251,6 +1254,83 @@ static void run_devkit_host0_loop(void)
 	gameos_overlay_stop();
 }
 
+static void log_tai_config_summary(void)
+{
+	SceUID fd = ksceIoOpen(TAIHEN_CFG_PATH, SCE_O_RDONLY, 0);
+	if (fd < 0) {
+		log_printf("[taihen] cfg=%s missing (0x%08x)\n", TAIHEN_CFG_PATH, fd);
+		return;
+	}
+
+	char buf[512];
+	int n = ksceIoRead(fd, buf, sizeof(buf) - 1);
+	ksceIoClose(fd);
+	if (n <= 0) {
+		log_printf("[taihen] cfg=%s empty (rd=%d)\n", TAIHEN_CFG_PATH, n);
+		return;
+	}
+
+	buf[n] = '\0';
+	log_printf("[taihen] cfg=%s (%dB):", TAIHEN_CFG_PATH, n);
+
+	int shown = 0;
+	char *p   = buf;
+	while (*p) {
+		while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')
+			p++;
+		if (*p == '\0')
+			break;
+
+		char *e = p;
+		while (*e && *e != '\r' && *e != '\n')
+			e++;
+		char saved = *e;
+		*e = '\0';
+
+		if (*p != '#' && *p != '*') {
+			log_printf(" %s", p);
+			shown++;
+		}
+
+		*e = saved;
+		p  = saved ? (e + 1) : e;
+	}
+
+	if (shown == 0)
+		log_printf(" (no plugins)");
+	log_printf("\n");
+}
+
+static void load_isolated_taihen(void)
+{
+	if (gameos_taihen_is_linked()) {
+		log_printf("[taihen] already linked at boot\n");
+		return;
+	}
+
+	SceIoStat st;
+	int sret = ksceIoGetstat(TAIHEN_MOD_PATH, &st);
+	if (sret < 0 || st.st_size <= 0) {
+		log_printf("[taihen] %s absent (0x%08x); continuing without taiHEN\n",
+			   TAIHEN_MOD_PATH, sret);
+		log_flush();
+		return;
+	}
+
+	log_tai_config_summary();
+	log_printf("[taihen] loading %s (%uB)...\n", TAIHEN_MOD_PATH, (unsigned)st.st_size);
+	log_flush();
+
+	int    status = 0;
+	SceUID modid  = gameosKernelLoadStartModule(TAIHEN_MOD_PATH, 0, NULL, 0, NULL, &status);
+	__sync_synchronize();
+
+	log_printf(
+		"[taihen] load mod=0x%08x status=0x%08x linked=%d\n",
+		modid, status, gameos_taihen_is_linked());
+	log_flush();
+}
+
 static int gameos_main_thread(SceSize args, void *argp)
 {
 	(void)args;
@@ -1263,6 +1343,11 @@ static int gameos_main_thread(SceSize args, void *argp)
 
 	resolve_budget_uids();
 	log_printf("=== PS Vita GameOS Boot (%s) ===\n", g_is_tool ? "TOOL" : "CEX");
+	start_escape_hatch();
+	log_flush();
+
+	load_isolated_taihen();
+
 	log_kernel_plugins();
 	log_printf("[mem] Pre-launch budgets:\n");
 	log_budget("KERNEL", g_budget_kernel);
@@ -1299,7 +1384,9 @@ static int gameos_main_thread(SceSize args, void *argp)
 		log_printf("[savestate] init=%d sd2vita=%d profile=%u\n",
 			   ss_ret, g_ux0_is_sd2vita, (unsigned)active_profile);
 
-		gameos_overlay_set_callbacks(osd_exit_cb, gameos_savestate_save);
+		gameos_overlay_set_callbacks(
+			osd_exit_cb,
+			(ss_ret == 0) ? gameos_savestate_save : NULL);
 	} else {
 		log_printf("[savestate] disabled on TOOL\n");
 		gameos_overlay_set_callbacks(osd_exit_cb, NULL);
@@ -1315,7 +1402,6 @@ static int gameos_main_thread(SceSize args, void *argp)
 		ovl.primary_head, ovl.display_hook_uid, ovl.buf_uid, ovl.thread_uid);
 
 	configure_power_for_gameos();
-	start_escape_hatch();
 	if (!g_is_tool)
 		gameos_crash_init();
 	else

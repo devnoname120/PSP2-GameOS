@@ -819,7 +819,7 @@ static int confirm_gameos_boot(const GameosSdkBootOptions *opt)
 		msg, sizeof(msg),
 		"Boot GameOS?\n\n"
 		"The system will restart and run %s in GameOS.\n\n"
-		"You can press Power to exit GameOS at any time, or hold Power for 5-10 seconds if it's frozen.",
+		"Press L + PS + SELECT to exit GameOS at any time, or hold Power for at least 10 seconds to force restart if it's frozen.",
 		game_name);
 
 	DialogChoice choice = run_stock_msg_dialog(

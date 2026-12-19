@@ -131,7 +131,6 @@ load    os0:kd/krm.skprx
 
 umount_bootfs
 
-- load  ur0:gameos/taihen.skprx
 - load  ur0:gameos/gameos.skprx
 
 end

@@ -14,7 +14,7 @@ When your application runs inside GameOS, the kernel has warm-rebooted into a st
 - **Locked maximum clocks:** Clocks are fixed from boot at **ARM 500 (494) MHz, BUS 222 MHz, GPU 222 MHz, GPU XBAR 166 MHz**, and remain locked across process creation without needing `scePowerSet*ClockFrequency()` calls.
 - **No `SceShell` or `SceCommonDialog`:** System dialogs (`SceMsgDialog`, `SceImeDialog`, `SceSaveDataDialog`, etc.) are not available inside GameOS. Any stock-OS dialogs must be shown **before** booting into GameOS.
 - **Native Suspend/Resume & OSD Menu:** Short-pressing `POWER` enters native hardware Suspend/Resume (with built-in SD2Vita wake and universal `SceIofilemgr` FD preservation). Pressing `PS` opens the GameOS OSD menu (Save State, Performance HUD, Brightness, Exit GameOS) with native `SceCtrl`/`SceTouch` input hijacking. Pressing `L + PS + SELECT` triggers the hardware escape hatch back to stock Enso even if an application hangs.
-- **Isolated `taiHEN`:** GameOS runs its own plugin config at `ur0:gameos/tai.txt` (automatically inheriting `kubridge.skprx`, `fd_fix.skprx`, and `CapUnlocker.skprx` if present in `ur0:tai/`; `SceIofilemgr` already includes a built-in universal FD-preservation patch across suspend/resume).
+- **Isolated `taiHEN`:** GameOS runs its own plugin config at `ur0:gameos/tai.txt` (automatically inheriting `kubridge.skprx` if present in `ur0:tai/`; `SceIofilemgr` already includes built-in FD preservation across suspend/resume and `SceKernelThreadMgr` already unlocks CPU3 + thread attributes natively). `gameos.skprx` imports `taihenForKernel` weakly and loads `ur0:gameos/taihen.skprx` after arming `L + PS + SELECT` and flushing `ur0:gameos/gameos_log.txt`.
 
 ---
 

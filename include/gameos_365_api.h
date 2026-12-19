@@ -252,6 +252,7 @@ _Static_assert(sizeof(GameosThreadInfoForDebugger) == 0x128, "GameosThreadInfoFo
 int      gameosGetBudgetInfo(SceUID budgetId, GameosBudgetInfo *info);
 int      gameosGetModuleList(SceUID pid, int flags1, int flags2, SceUID *modids, SceSize *num);
 int      gameosGetModuleInfo(SceUID pid, SceUID modid, SceKernelModuleInfo *info);
+SceUID   gameosKernelLoadStartModule(const char *path, SceSize args, void *argp, int flags, void *opt, int *status);
 int      gameosGetPhyMemPartAll(uint32_t visibility, SceUID *vector, SceSize vectorSize, uint32_t *count);
 int      gameosGetPhyMemPartInfoByID(SceUID uid, GameosPhyMemPartInfo *info);
 int      gameosKernelFindClassByName(const char *name, void **cls);

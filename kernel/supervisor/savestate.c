@@ -21,6 +21,7 @@
 #include "../../include/gameos_shared.h"
 #include "../../build/savestate_bin.h"
 #include "savestate.h"
+#include "taihen_weak.h"
 
 /* SceSysconForDriver scratchpad write hook */
 #define NID_LIB_SYSCON_DRIVER			0x60A35F64u
@@ -1183,6 +1184,9 @@ int gameos_savestate_init(
 	SceUID                 budget_game,
 	GameosSaveStateToastCb toast_cb)
 {
+	if (!gameos_taihen_is_linked())
+		return -1;
+
 	memset(&g_ss_pargs, 0, sizeof(g_ss_pargs));
 	g_ss_payload_size = savestate_bin_len;
 
@@ -1247,13 +1251,13 @@ int gameos_savestate_init(
 
 void gameos_savestate_shutdown(void)
 {
-	if (g_syscon_hook >= 0) {
+	if (g_syscon_hook >= 0 && gameos_taihen_is_linked()) {
 		taiHookReleaseForKernel(g_syscon_hook, g_syscon_hook_ref);
 		g_syscon_hook     = INVALID_UID;
 		g_syscon_hook_ref = 0;
 	}
 
-	if (g_exfat_inject >= 0) {
+	if (g_exfat_inject >= 0 && gameos_taihen_is_linked()) {
 		taiInjectReleaseForKernel(g_exfat_inject);
 		g_exfat_inject = INVALID_UID;
 	}
@@ -1446,6 +1450,9 @@ int gameos_savestate_save(int slot, char *status_out, size_t status_sz)
 	ksceIoSync("ux0:", 0);
 
 	/* Arm bare-metal SAVE handoff and reset 4-core trampoline barriers */
+	if (!gameos_taihen_is_linked())
+		return -1;
+
 	memset(&g_ss_pargs, 0, sizeof(g_ss_pargs));
 	g_ss_pargs.mode          = GAMEOS_SS_MODE_SAVE;
 	g_ss_pargs.fw_version    = GAMEOS_BUILD_FW_ID;
