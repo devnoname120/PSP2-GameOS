@@ -25,7 +25,7 @@ DIST        := $(ROOT)/dist
 CMAKE       := VITASDK=$(VITASDK) PATH=$(BIN):$$PATH cmake
 PAF_CMAKE   := VITASDK=$(PAF_VITASDK) FW_DIR=$(FW_365_DIR) CXML_TOOL=$(CXML_TOOL) PATH=$(PAF_BIN):$$PATH cmake
 
-.PHONY: all trampoline load_trampoline savestate nsbl_hooks stubs_360 stubs_365 loader patch supervisor stubs net_ps_stub nid_check memtest sdk sdk_example manager dist clean
+.PHONY: all trampoline load_trampoline savestate nsbl_hooks stubs_360 stubs_365 loader patch supervisor stubs net_ps_stub capunlocker nid_check memtest sdk sdk_example manager dist clean
 
 all: dist
 
@@ -118,7 +118,11 @@ net_ps_stub:
 	$(CMAKE) -S kernel/net_ps_stub -B $(BUILD)/kernel/net_ps_stub
 	$(CMAKE) --build $(BUILD)/kernel/net_ps_stub
 
-nid_check: loader supervisor stubs net_ps_stub
+capunlocker:
+	$(CMAKE) -S kernel/capunlocker -B $(BUILD)/kernel/capunlocker
+	$(CMAKE) --build $(BUILD)/kernel/capunlocker
+
+nid_check: loader supervisor stubs net_ps_stub capunlocker
 	FW_VER=3.65 FW_DIR=$(FW_365_DIR) python3 tools/check_nids_365.py --allow-taihen \
 		--extra-elf $(BUILD)/kernel/stubs_365/gameos_stubs.velf \
 		$(BUILD)/boot/loader/gameos_loader.velf \
@@ -126,7 +130,8 @@ nid_check: loader supervisor stubs net_ps_stub
 	FW_VER=3.65 FW_DIR=$(FW_365_DIR) python3 tools/check_nids_365.py \
 		$(BUILD)/kernel/stubs_365/gameos_stubs.velf \
 		$(BUILD)/kernel/stubs_365/gameos_stubs_t.velf \
-		$(BUILD)/kernel/net_ps_stub/net_ps_stub.velf
+		$(BUILD)/kernel/net_ps_stub/net_ps_stub.velf \
+		$(BUILD)/kernel/capunlocker/capunlocker.velf
 	FW_VER=3.60 FW_DIR=$(FW_360_DIR) python3 tools/check_nids_365.py --allow-taihen \
 		--extra-elf $(BUILD)/kernel/stubs_360/gameos_stubs.velf \
 		$(BUILD)/boot/loader/gameos_loader.velf \
@@ -134,7 +139,8 @@ nid_check: loader supervisor stubs net_ps_stub
 	FW_VER=3.60 FW_DIR=$(FW_360_DIR) python3 tools/check_nids_365.py \
 		$(BUILD)/kernel/stubs_360/gameos_stubs.velf \
 		$(BUILD)/kernel/stubs_360/gameos_stubs_t.velf \
-		$(BUILD)/kernel/net_ps_stub/net_ps_stub.velf
+		$(BUILD)/kernel/net_ps_stub/net_ps_stub.velf \
+		$(BUILD)/kernel/capunlocker/capunlocker.velf
 
 memtest: stubs
 	$(CMAKE) -S apps/memtest -B $(BUILD)/apps/memtest -DGAMEOS_BUILD_DIR=$(BUILD)
@@ -148,7 +154,7 @@ sdk_example: sdk
 	$(CMAKE) -S sdk/example -B $(BUILD)/sdk_example
 	$(CMAKE) --build $(BUILD)/sdk_example
 
-manager: loader patch supervisor stubs net_ps_stub memtest
+manager: loader patch supervisor stubs net_ps_stub capunlocker memtest
 	$(PAF_CMAKE) -S apps/manager -B $(BUILD)/apps/manager \
 		-DGAMEOS_ROOT=$(ROOT) -DGAMEOS_BUILD_DIR=$(BUILD) -DCXML_TOOL=$(CXML_TOOL)
 	$(PAF_CMAKE) --build $(BUILD)/apps/manager

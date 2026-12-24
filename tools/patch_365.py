@@ -144,7 +144,10 @@ FW_CONFIGS = {
             "delta": 0x0,
         },
         "modulemgr": {"path": 0x8100d4e4, "flags": 0x8100d0a4},
-        "threadmgr": {"attr_skip": 0x81006294, "attr_ok": 0x810062a8},
+        "threadmgr": {
+            "attr_skip": 0x81006294, "attr_ok": 0x810062a8,
+            "vm_title": 0x8102876a, "vm_title_ok": 0x8102878c,
+        },
         "appmgr": {
             "sr1": (0x810012d8, "26f0f6ec"),
             "sr2": (0x810013ce, "26f07cec"),
@@ -203,7 +206,10 @@ FW_CONFIGS = {
             "delta": 0xe4,
         },
         "modulemgr": {"path": 0x8100d434, "flags": 0x8100ced4},
-        "threadmgr": {"attr_skip": 0x8100622c, "attr_ok": 0x81006240},
+        "threadmgr": {
+            "attr_skip": 0x8100622c, "attr_ok": 0x81006240,
+            "vm_title": 0x810286de, "vm_title_ok": 0x81028700,
+        },
         "appmgr": {
             "sr1": (0x810012d8, "26f000ed"),
             "sr2": (0x810013ce, "26f086ec"),
@@ -1487,11 +1493,11 @@ def build_lowio():
 
 
 # ==============================================================================
-# 6g. os0:kd/threadmgr.elf -> threadmgr.skprx (Native 4th core CPU3 + thread attrs)
+# 6g. os0:kd/threadmgr.elf -> threadmgr.skprx (Native 4th core CPU3 + thread attrs + ForVM/ForMono)
 # ==============================================================================
 def build_threadmgr():
     c = CFG["threadmgr"]
-    print(f"\n=== Patching threadmgr.elf [{CFG['label']}] (Native 4th core CPU3 + SystemProgram attrs) ===")
+    print(f"\n=== Patching threadmgr.elf [{CFG['label']}] (Native 4th core CPU3 + SystemProgram attrs + ForVM/ForMono) ===")
     src = fw_kd_elf("threadmgr")
     buf = bytearray(open(src, "rb").read())
     _, _, phdrs = parse_elf_phdrs(buf)
@@ -1507,6 +1513,11 @@ def build_threadmgr():
         # THREAD_ATTR_VM (0x04000000) and also gain extended attrs (e.g. THREAD_ATTR_UNLIMITED) while preserving ip.
         (c["attr_skip"], bytes.fromhex("0028"),
          assemble_thumb("b.n target", c["attr_skip"], {"target": c["attr_ok"] | 1})),
+        # VM title whitelist: `ldr r4, [r0, #0x18]` -> `b.n` to its own `movs r0, #1; pop {r4, pc}`.
+        # Its three callers only ask when a thread lacks THREAD_ATTR_VM, so sceKernel*ThreadForVM /
+        # ForMono now work on any thread of any title, not just eleven hard-coded PCSx titles.
+        (c["vm_title"], bytes.fromhex("8469"),
+         assemble_thumb("b.n target", c["vm_title"], {"target": c["vm_title_ok"] | 1})),
     ]
     check_no_reloc_overlap("threadmgr.elf", relocs, seg0_va, patches)
     patch_bytes_checked(buf, seg0_off, seg0_va, patches, "threadmgr.elf")
@@ -1779,6 +1790,10 @@ def build_appmgr():
         # sceAppMgrLiveAreaOperationForLoadp (0xDD5BEEE3, separate inlined copy): return 0 immediately
         (0x81009752,  bytes.fromhex("05460121"),
          assemble_thumb("movs r0, #0; pop {r4, r5, r6, pc}", 0x81009752)),
+        # Mount ID permission check (same address on 3.60 and 3.65): take the function's own
+        # "allowed" path for every ID, so apps can mount IDs reserved for system programs.
+        (0x81015d6a,  bytes.fromhex("1ad8"),
+         assemble_thumb("b.n target", 0x81015d6a, {"target": 0x81015d88 | 1})),
     ]
     if c["non_pfs"] is not None:
         np_va, np_orig = c["non_pfs"]

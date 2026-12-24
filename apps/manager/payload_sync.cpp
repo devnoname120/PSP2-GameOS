@@ -135,6 +135,7 @@ static const char *const s_fw_payload_files[] = {
 	"kd/net_ps.skprx",
 	"kd/sysmodule.skprx",
 	"kd/sysmodule_net.skprx",
+	"kd/capunlocker.skprx",
 	"kd/vshbridge.skprx",
 	"us/libnetctl.suprx",
 	"us/libshellsvc.suprx",
@@ -162,6 +163,7 @@ static const char *const s_tool_fw_payload_files[] = {
 	"kd/coredump.skprx",
 	"kd/power.skprx",
 	"kd/sysmodule_net.skprx",
+	"kd/capunlocker.skprx",
 	"us/libnetctl.suprx",
 	"us/libshellsvc.suprx",
 };
@@ -617,9 +619,10 @@ static void sanitize_existing_gameos_tai_config(void)
 static void ensure_gameos_tai_config(void)
 {
 	/*
-	 * GameOS natively unlocks CPU3 + thread attributes in threadmgr.skprx and
-	 * preserves open FDs across suspend/resume in iofilemgr.skprx, so only
-	 * kubridge.skprx is auto-inherited into ur0:gameos/tai.txt.
+	 * CapUnlocker is built in (threadmgr.skprx, appmgr.skprx, and a stand-in
+	 * module with its name), and iofilemgr.skprx preserves open FDs across
+	 * suspend/resume, so only kubridge.skprx is auto-inherited into
+	 * ur0:gameos/tai.txt.
 	 */
 	static const char *const default_plugins[] = {
 		"ur0:tai/kubridge.skprx",

@@ -70,6 +70,7 @@ set(STAMP_INPUTS
   ${GAMEOS_ROOT}/config/psp2cfg_t360.txt
   ${GAMEOS_ROOT}/config/psp2cfg_t365.txt
   ${GAMEOS_BUILD_DIR}/kernel/net_ps_stub/net_ps_stub.skprx
+  ${GAMEOS_BUILD_DIR}/kernel/capunlocker/capunlocker.skprx
 )
 foreach(FW 360 365)
   list(APPEND STAMP_INPUTS
@@ -217,6 +218,7 @@ foreach(FW 360 365)
     FILE ${P}/kd/sysmodule.skprx                            ${D}/kd/sysmodule.skprx
     FILE ${P}/kd/sysmodule_net.skprx                        ${D}/kd/sysmodule_net.skprx
     FILE ${P}/kd/vshbridge.skprx                            ${D}/kd/vshbridge.skprx
+    FILE ${GAMEOS_BUILD_DIR}/kernel/capunlocker/capunlocker.skprx ${D}/kd/capunlocker.skprx
     FILE ${P}/us/libnetctl.suprx                            ${D}/us/libnetctl.suprx
     FILE ${P}/us/libshellsvc.suprx                          ${D}/us/libshellsvc.suprx
   )

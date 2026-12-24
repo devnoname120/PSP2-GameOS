@@ -30,6 +30,7 @@
 #define DEFAULT_TARGET_APP		"ux0:app/GMOS00000/memtest.self"
 #define BOOT_CFG_PATH			"ur0:gameos/boot.cfg"
 #define TAIHEN_MOD_PATH			"ur0:gameos/taihen.skprx"
+#define CAPUNLOCKER_MOD_PATH		"ur0:gameos/kd/capunlocker.skprx"
 #define TAIHEN_CFG_PATH			"ur0:gameos/tai.txt"
 #define UR0_LOG_PATH			"ur0:gameos/gameos_log.txt"
 #define UX0_LOG_PATH			"ux0:data/gameos_log.txt"
@@ -1331,6 +1332,44 @@ static void load_isolated_taihen(void)
 	log_flush();
 }
 
+static int is_kernel_module_loaded(const char *name)
+{
+	SceUID modids[MAX_KERNEL_MODS];
+	SceSize num = MAX_KERNEL_MODS;
+
+	if (gameosGetModuleList(SCE_KERNEL_PROCESS_ID, MODLIST_FLAGS_ALL, 1, modids, &num) < 0)
+		return 0;
+
+	for (SceSize i = 0; i < num; i++) {
+		SceKernelModuleInfo info;
+		memset(&info, 0, sizeof(info));
+		info.size = sizeof(info);
+
+		if (gameosGetModuleInfo(SCE_KERNEL_PROCESS_ID, modids[i], &info) == 0 &&
+		    strcmp(info.module_name, name) == 0)
+			return 1;
+	}
+
+	return 0;
+}
+
+/*
+ * CapUnlocker's unlocks are built into threadmgr.skprx and appmgr.skprx, but some
+ * apps check that a kernel module with its name is running. Runs after taiHEN has
+ * loaded its plugins, so a real CapUnlocker.skprx in tai.txt takes precedence.
+ */
+static void load_capunlocker_standin(void)
+{
+	if (is_kernel_module_loaded("CapUnlocker")) {
+		log_printf("[capunlocker] plugin already loaded\n");
+		return;
+	}
+
+	int    status = 0;
+	SceUID modid  = gameosKernelLoadStartModule(CAPUNLOCKER_MOD_PATH, 0, NULL, 0, NULL, &status);
+	log_printf("[capunlocker] built in; stand-in mod=0x%08x status=0x%08x\n", modid, status);
+}
+
 static int gameos_main_thread(SceSize args, void *argp)
 {
 	(void)args;
@@ -1347,6 +1386,7 @@ static int gameos_main_thread(SceSize args, void *argp)
 	log_flush();
 
 	load_isolated_taihen();
+	load_capunlocker_standin();
 
 	log_kernel_plugins();
 	log_printf("[mem] Pre-launch budgets:\n");
